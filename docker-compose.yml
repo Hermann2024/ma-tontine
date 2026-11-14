@@ -1,0 +1,15 @@
+services:
+  ma-tontine:
+    build: .
+    container_name: ma-tontine
+    ports:
+      - "3000:3000"
+    volumes:
+      - tontine-data:/data
+    environment:
+      DATA_DIR: /data
+      PORT: 3000
+    restart: unless-stopped
+
+volumes:
+  tontine-data:

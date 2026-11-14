@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none" role="img" aria-label="Amis Solidaires">
+  <circle cx="100" cy="100" r="92" fill="#045B62"/>
+  <circle cx="100" cy="100" r="78" stroke="#F0A202" stroke-width="3" fill="none"/>
+  <circle cx="100" cy="100" r="58" stroke="#F0A202" stroke-width="1.5" opacity="0.45" fill="none"/>
+
+  <!-- Trois personnes en cercle -->
+  <g fill="#F7FBF9">
+    <circle cx="100" cy="58" r="11"/>
+    <path d="M78 98c4-16 40-16 44 0v8c-8 14-36 14-44 0v-8z"/>
+
+    <circle cx="64" cy="122" r="11"/>
+    <path d="M48 158c2-15 28-18 36-4l4 7c-10 12-34 8-40-3v0z"/>
+
+    <circle cx="136" cy="122" r="11"/>
+    <path d="M116 154c8-14 34-11 36 4v0c-6 11-30 15-40 3l4-7z"/>
+  </g>
+
+  <!-- Lien doré au centre -->
+  <circle cx="100" cy="108" r="8" fill="#F0A202"/>
+  <circle cx="100" cy="108" r="3.5" fill="#045B62"/>
+</svg>
