@@ -27,6 +27,7 @@ interface Props {
     note: string,
   ) => string | null
   onReplenish: (memberId: string, amount: number) => void
+  readOnly?: boolean
 }
 
 export function AidFundPanel({
@@ -36,6 +37,7 @@ export function AidFundPanel({
   onRecordDeuil,
   onRecordNaissance,
   onReplenish,
+  readOnly = false,
 }: Props) {
   const balances = useMemo(
     () => ensureAidBalances(aidFundBalances, members),
@@ -91,8 +93,8 @@ export function AidFundPanel({
         </div>
       </div>
 
-      <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-        <table style={{ minWidth: 520 }}>
+      <div className="table-wrap cell-grid" style={{ marginBottom: '1rem' }}>
+        <table className="grid-table" style={{ minWidth: 520 }}>
           <thead>
             <tr>
               <th>Membre</th>
@@ -111,7 +113,7 @@ export function AidFundPanel({
                   <td>{formatMoney(solde)}</td>
                   <td>{formatMoney(need)}</td>
                   <td>
-                    {need > 0 && (
+                    {need > 0 && !readOnly && (
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
@@ -128,6 +130,8 @@ export function AidFundPanel({
         </table>
       </div>
 
+      {!readOnly && (
+      <>
       <h3 style={{ margin: '0 0 0.75rem', fontSize: '1rem' }}>Deuil</h3>
       <div className="toolbar" style={{ alignItems: 'end' }}>
         <div className="field">
@@ -240,10 +244,12 @@ export function AidFundPanel({
           {naissanceError}
         </p>
       )}
+      </>
+      )}
 
       {aidEvents.length > 0 && (
-        <div className="table-wrap" style={{ marginTop: '1rem' }}>
-          <table style={{ minWidth: 620 }}>
+        <div className="table-wrap cell-grid" style={{ marginTop: '1rem' }}>
+          <table className="grid-table" style={{ minWidth: 620 }}>
             <thead>
               <tr>
                 <th>Date</th>

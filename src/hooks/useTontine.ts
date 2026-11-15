@@ -8,9 +8,18 @@ import {
   replenishAidFund,
 } from '../lib/aidFund'
 import {
+  normalizeSessionBeneficiaries,
+  setBeneficiaryAmountInList,
+  toggleBeneficiaryList,
+  withNormalizedBeneficiaries,
+} from '../lib/beneficiaries'
+import {
   createSession,
   emptyEntry,
+  sessionTotals,
+  normalizeLoan,
   syncBorrowForSession,
+  syncInterestRepaymentForSession,
   syncRepaymentForSession,
 } from '../lib/finance'
 import {
@@ -30,8 +39,10 @@ import type {
   MemberEntry,
   MemberPoste,
   MonthSession,
+  SessionBureau,
   YearEndSettlement,
 } from '../types'
+import { emptySessionBureau } from '../types'
 
 type MemberProfilePatch = {
   nom: string
@@ -52,9 +63,16 @@ type Action =
   | { type: 'DELETE_MEMBER'; id: string }
   | { type: 'ENSURE_SESSION'; year: number; month: number; day: number }
   | { type: 'SET_SESSION_DATE'; day: number; month: number; year: number }
-  | { type: 'SET_BENEFICIARY'; memberId: string | null }
+  | { type: 'TOGGLE_BENEFICIARY'; memberId: string }
+  | { type: 'SET_BENEFICIARY_AMOUNT'; memberId: string; amount: number }
+  | { type: 'SET_ALL_BENEFICIARY_AMOUNTS'; amounts: Record<string, number> }
   | { type: 'UPDATE_ENTRY'; memberId: string; field: keyof MemberEntry; value: number }
   | { type: 'SET_COMPTE_RENDU'; text: string }
+  | {
+      type: 'SET_SESSION_BUREAU'
+      field: keyof SessionBureau
+      memberId: string | null
+    }
   | { type: 'DELETE_LOAN'; loanId: string }
   | {
       type: 'MARK_YEAR_PAID'
@@ -77,16 +95,40 @@ type Action =
       note?: string
     }
   | { type: 'REPLENISH_AID'; memberId: string; amount: number }
+  | { type: 'CLOSE_SESSION'; closedByRole?: string }
+  | { type: 'REOPEN_SESSION' }
 
 function todayParts() {
   const now = new Date()
   return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }
 }
 
+function pickBureauMember(
+  id: string | null | undefined,
+  memberIds: Set<string>,
+): string | null {
+  return id && memberIds.has(id) ? id : null
+}
+
+function normalizeSessionBureau(
+  session: MonthSession,
+  memberIds: Set<string>,
+): SessionBureau {
+  const raw = session.bureau ?? emptySessionBureau()
+  return {
+    presidentId: pickBureauMember(raw.presidentId, memberIds),
+    tresorierId: pickBureauMember(raw.tresorierId, memberIds),
+    censeurId: pickBureauMember(raw.censeurId, memberIds),
+    commissaireId: pickBureauMember(raw.commissaireId, memberIds),
+  }
+}
+
 function syncEntriesWithMembers(session: MonthSession, members: Member[]): MonthSession {
   const byId = new Map(session.entries.map((e) => [e.memberId, e]))
+  const memberIds = new Set(members.map((m) => m.id))
+  const normalized = withNormalizedBeneficiaries(session)
   return {
-    ...session,
+    ...normalized,
     entries: members.map((m) => {
       const prev = byId.get(m.id)
       return prev
@@ -94,19 +136,24 @@ function syncEntriesWithMembers(session: MonthSession, members: Member[]): Month
             ...emptyEntry(m.id),
             ...prev,
             emprunt: prev.emprunt ?? 0,
+            remboursementInteret: prev.remboursementInteret ?? 0,
           }
         : emptyEntry(m.id)
     }),
-    beneficiaryId:
-      session.beneficiaryId && members.some((m) => m.id === session.beneficiaryId)
-        ? session.beneficiaryId
-        : null,
+    beneficiaries: normalizeSessionBeneficiaries(normalized).filter((b) =>
+      memberIds.has(b.memberId),
+    ),
+    bureau: normalizeSessionBureau(session, memberIds),
+    beneficiaryId: null,
+    closed: Boolean(session.closed),
+    closedAt: session.closedAt,
+    closedByRole: session.closedByRole,
   }
 }
 
 function migrateLoan(raw: Record<string, unknown>): Loan | null {
   if (raw.remainingPrincipal != null && raw.originalAmount != null) {
-    return {
+    return normalizeLoan({
       id: String(raw.id),
       memberId: String(raw.memberId),
       sessionId: String(raw.sessionId ?? ''),
@@ -116,15 +163,19 @@ function migrateLoan(raw: Record<string, unknown>): Loan | null {
       borrowDate: String(raw.borrowDate),
       dueDate: String(raw.dueDate),
       status: raw.status === 'rembourse' ? 'rembourse' : 'actif',
-      payments: Array.isArray(raw.payments) ? (raw.payments as Loan['payments']) : [],
+      payments: Array.isArray(raw.payments)
+        ? (raw.payments as Loan['payments'])
+        : [],
       repaidAt: raw.repaidAt ? String(raw.repaidAt) : undefined,
-    }
+      currentPeriodInterest: Number(raw.currentPeriodInterest ?? NaN),
+      currentPeriodInterestPaid: Number(raw.currentPeriodInterestPaid ?? 0),
+    })
   }
 
   // Ancien format → converti
   const amount = Number(raw.amount ?? 0)
   if (!amount) return null
-  return {
+  return normalizeLoan({
     id: String(raw.id),
     memberId: String(raw.memberId),
     sessionId: String(raw.sessionId ?? ''),
@@ -136,7 +187,9 @@ function migrateLoan(raw: Record<string, unknown>): Loan | null {
     status: raw.status === 'rembourse' ? 'rembourse' : 'actif',
     payments: [],
     repaidAt: raw.repaidAt ? String(raw.repaidAt) : undefined,
-  }
+    currentPeriodInterest: Number.NaN,
+    currentPeriodInterestPaid: 0,
+  })
 }
 
 function migrateState(raw: AppState): AppState {
@@ -182,10 +235,72 @@ function currentSession(state: AppState): MonthSession | undefined {
   return state.sessions.find((s) => s.id === state.currentSessionId)
 }
 
+function isSessionClosed(state: AppState): boolean {
+  return Boolean(currentSession(state)?.closed)
+}
+
+const CLOSED_BLOCKED: Action['type'][] = [
+  'TOGGLE_BENEFICIARY',
+  'SET_BENEFICIARY_AMOUNT',
+  'SET_ALL_BENEFICIARY_AMOUNTS',
+  'UPDATE_ENTRY',
+  'SET_COMPTE_RENDU',
+  'SET_SESSION_BUREAU',
+  'DELETE_LOAN',
+  'RECORD_DEUIL',
+  'RECORD_NAISSANCE',
+  'REPLENISH_AID',
+  'SET_SESSION_DATE',
+]
+
 function reducer(state: AppState, action: Action): AppState {
+  if (
+    isSessionClosed(state) &&
+    (CLOSED_BLOCKED as string[]).includes(action.type)
+  ) {
+    return state
+  }
+
   switch (action.type) {
     case 'HYDRATE':
       return action.state
+
+    case 'CLOSE_SESSION': {
+      const session = currentSession(state)
+      if (!session || session.closed) return state
+      const stamp = new Date().toISOString()
+      return {
+        ...state,
+        sessions: state.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                closed: true,
+                closedAt: stamp,
+                closedByRole: action.closedByRole || 'Bureau du jour',
+              }
+            : s,
+        ),
+      }
+    }
+
+    case 'REOPEN_SESSION': {
+      const session = currentSession(state)
+      if (!session || !session.closed) return state
+      return {
+        ...state,
+        sessions: state.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                closed: false,
+                closedAt: undefined,
+                closedByRole: undefined,
+              }
+            : s,
+        ),
+      }
+    }
 
     case 'ADD_MEMBER': {
       const member: Member = normalizeMember({
@@ -336,13 +451,80 @@ function reducer(state: AppState, action: Action): AppState {
       }
     }
 
-    case 'SET_BENEFICIARY': {
+    case 'TOGGLE_BENEFICIARY': {
       const session = currentSession(state)
       if (!session) return state
+      const current = normalizeSessionBeneficiaries(session)
+      const isRemoving = current.some((b) => b.memberId === action.memberId)
+      // Toujours 0 à l'ajout : les montants se saisissent manuellement (plusieurs postulants)
+      const next = toggleBeneficiaryList(current, action.memberId, 0)
+      if ('error' in next) {
+        console.warn(next.error)
+        return state
+      }
+      // Si on passe à 2+ postulants et qu'un seul avait tout le pot, on remet à zéro
+      // pour forcer une répartition manuelle claire.
+      let beneficiaries = next
+      if (!isRemoving && next.length >= 2) {
+        const pot = sessionTotals(session).cotisation
+        const hadFullPot =
+          current.length === 1 &&
+          pot > 0 &&
+          Math.abs((current[0]?.amount ?? 0) - pot) < 0.02
+        if (hadFullPot) {
+          beneficiaries = next.map((b) => ({ ...b, amount: 0 }))
+        }
+      }
       return {
         ...state,
         sessions: state.sessions.map((s) =>
-          s.id === session.id ? { ...s, beneficiaryId: action.memberId } : s,
+          s.id === session.id
+            ? { ...s, beneficiaries, beneficiaryId: null }
+            : s,
+        ),
+      }
+    }
+
+    case 'SET_BENEFICIARY_AMOUNT': {
+      const session = currentSession(state)
+      if (!session) return state
+      const current = normalizeSessionBeneficiaries(session)
+      if (!current.some((b) => b.memberId === action.memberId)) return state
+      return {
+        ...state,
+        sessions: state.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                beneficiaries: setBeneficiaryAmountInList(
+                  current,
+                  action.memberId,
+                  action.amount,
+                ),
+                beneficiaryId: null,
+              }
+            : s,
+        ),
+      }
+    }
+
+    case 'SET_ALL_BENEFICIARY_AMOUNTS': {
+      const session = currentSession(state)
+      if (!session) return state
+      const current = normalizeSessionBeneficiaries(session)
+      const beneficiaries = current.map((b) => ({
+        ...b,
+        amount:
+          action.amounts[b.memberId] != null
+            ? Math.max(0, Number(action.amounts[b.memberId]) || 0)
+            : b.amount,
+      }))
+      return {
+        ...state,
+        sessions: state.sessions.map((s) =>
+          s.id === session.id
+            ? { ...s, beneficiaries, beneficiaryId: null }
+            : s,
         ),
       }
     }
@@ -384,6 +566,15 @@ function reducer(state: AppState, action: Action): AppState {
         )
       }
 
+      if (action.field === 'remboursementInteret') {
+        loans = syncInterestRepaymentForSession(
+          loans,
+          action.memberId,
+          updatedSession,
+          action.value,
+        )
+      }
+
       return { ...state, sessions, loans }
     }
 
@@ -394,6 +585,21 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         sessions: state.sessions.map((s) =>
           s.id === session.id ? { ...s, compteRendu: action.text } : s,
+        ),
+      }
+    }
+
+    case 'SET_SESSION_BUREAU': {
+      const session = currentSession(state)
+      if (!session) return state
+      const bureau = {
+        ...(session.bureau ?? emptySessionBureau()),
+        [action.field]: action.memberId,
+      }
+      return {
+        ...state,
+        sessions: state.sessions.map((s) =>
+          s.id === session.id ? { ...s, bureau } : s,
         ),
       }
     }

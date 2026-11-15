@@ -2,6 +2,8 @@
 
 Application de gestion de tontine. Les données sont stockées dans un volume **Docker** (`/data/tontine.json`).
 
+**Documentation complète du fonctionnement** : [DOCUMENTATION.md](./DOCUMENTATION.md)
+
 ## Docker (recommandé)
 
 ```bash

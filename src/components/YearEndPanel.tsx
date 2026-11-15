@@ -115,8 +115,8 @@ export function YearEndPanel({
       {members.length === 0 ? (
         <div className="empty">Aucun membre</div>
       ) : (
-        <div className="table-wrap">
-          <table style={{ minWidth: 1580 }}>
+        <div className="table-wrap cell-grid">
+          <table className="grid-table" style={{ minWidth: 1580 }}>
             <thead>
               <tr>
                 <th>Membre</th>
@@ -126,6 +126,7 @@ export function YearEndPanel({
                 <th>Fond caisse</th>
                 <th>Emprunts</th>
                 <th>Rembours.</th>
+                <th>Remb. intérêt</th>
                 <th>Pots reçus</th>
                 <th>Échéancier restant</th>
                 <th>Intérêts épargne</th>
@@ -153,6 +154,7 @@ export function YearEndPanel({
                     <td>{formatMoney(r.fondDeCaisse)}</td>
                     <td>{formatMoney(r.emprunt)}</td>
                     <td>{formatMoney(r.remboursement)}</td>
+                    <td>{formatMoney(r.remboursementInteret)}</td>
                     <td>
                       {formatMoney(r.potsRecus)}
                       {r.potsCount > 0 ? ` (${r.potsCount})` : ''}

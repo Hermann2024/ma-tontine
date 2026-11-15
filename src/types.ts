@@ -31,8 +31,10 @@ export interface MemberEntry {
   fondDeCaisse: number
   /** Montant emprunté lors de cette réunion */
   emprunt: number
-  /** Paiement (partiel ou total) versé à cette réunion */
+  /** Remboursement du capital (sans intérêts) */
   remboursement: number
+  /** Paiement des intérêts (5 % / période de 2 mois) */
+  remboursementInteret: number
 }
 
 export interface YearEndLine {
@@ -52,17 +54,54 @@ export interface YearEndSettlement {
   totalGeneral: number
 }
 
+/** Part du pot prise par un membre (jusqu'à 3 le même mois) */
+export interface PotBeneficiary {
+  memberId: string
+  /** Montant du pot reçu par ce membre */
+  amount: number
+}
+
+/** Bureau de la séance (peut changer à chaque réunion) */
+export interface SessionBureau {
+  presidentId: string | null
+  tresorierId: string | null
+  censeurId: string | null
+  commissaireId: string | null
+}
+
+export const emptySessionBureau = (): SessionBureau => ({
+  presidentId: null,
+  tresorierId: null,
+  censeurId: null,
+  commissaireId: null,
+})
+
 export interface MonthSession {
   id: string
   year: number
   month: number
   day: number
-  beneficiaryId: string | null
+  /** @deprecated migré vers beneficiaries */
+  beneficiaryId?: string | null
+  /** 1 à 3 bénéficiaires du pot ce mois-ci */
+  beneficiaries: PotBeneficiary[]
+  /** Rôles du jour pour cette réunion */
+  bureau: SessionBureau
   entries: MemberEntry[]
   compteRendu: string
+  /** Séance figée après validation */
+  closed: boolean
+  closedAt?: string
+  /** Ex. Président du jour */
+  closedByRole?: string
 }
 
+/** Nombre max de postulants au pot par réunion */
+export const MAX_POT_BENEFICIARIES = 6
+
 export type LoanStatus = 'actif' | 'rembourse'
+
+export type LoanPaymentKind = 'principal' | 'interest' | 'mixed'
 
 export interface LoanPayment {
   id: string
@@ -71,6 +110,10 @@ export interface LoanPayment {
   amount: number
   principalPaid: number
   interestPaid: number
+  /** principal = capital ; interest = intérêts période ; mixed = ancien format */
+  kind?: LoanPaymentKind
+  /** true si ce paiement d'intérêts a prolongé le prêt de 2 mois */
+  extended?: boolean
 }
 
 export interface Loan {
@@ -86,6 +129,10 @@ export interface Loan {
   status: LoanStatus
   payments: LoanPayment[]
   repaidAt?: string
+  /** Intérêt dû pour la période en cours (5 % du capital en début de période) */
+  currentPeriodInterest: number
+  /** Intérêt déjà versé sur la période en cours */
+  currentPeriodInterestPaid: number
 }
 
 export const DEUIL_REASONS = [

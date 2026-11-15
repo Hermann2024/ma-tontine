@@ -2,7 +2,7 @@ import {
   formatDateFr,
   formatMoney,
   interestCollected,
-  interestOnRemaining,
+  interestRemainingOnPeriod,
   isOverdue,
   totalDue,
 } from '../lib/finance'
@@ -13,9 +13,15 @@ interface Props {
   loans: Loan[]
   members: Member[]
   onDelete: (loanId: string) => void
+  readOnly?: boolean
 }
 
-export function LoanPanel({ loans, members, onDelete }: Props) {
+export function LoanPanel({
+  loans,
+  members,
+  onDelete,
+  readOnly = false,
+}: Props) {
   const nameOf = (id: string) => {
     const m = members.find((x) => x.id === id)
     return m ? displayName(m) : 'Membre inconnu'
@@ -55,8 +61,14 @@ export function LoanPanel({ loans, members, onDelete }: Props) {
                   <strong>{formatMoney(loan.remainingPrincipal)}</strong>
                 </div>
                 <div>
-                  Intérêt actuel (5 %) :{' '}
-                  <strong>{formatMoney(interestOnRemaining(loan))}</strong>
+                  Intérêt période (5 %) :{' '}
+                  <strong>
+                    {formatMoney(loan.currentPeriodInterest ?? 0)}
+                  </strong>
+                </div>
+                <div>
+                  Intérêt encore dû :{' '}
+                  <strong>{formatMoney(interestRemainingOnPeriod(loan))}</strong>
                 </div>
                 <div>
                   Total encore dû : <strong>{formatMoney(totalDue(loan))}</strong>
@@ -65,15 +77,23 @@ export function LoanPanel({ loans, members, onDelete }: Props) {
                   Échéance : <strong>{formatDateFr(loan.dueDate)}</strong>
                 </div>
                 <div>
-                  Déjà remboursé :{' '}
+                  Capital remboursé :{' '}
                   <strong>
                     {formatMoney(
-                      loan.payments.reduce((s, p) => s + p.amount, 0),
+                      loan.payments.reduce((s, p) => s + p.principalPaid, 0),
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  Intérêts versés :{' '}
+                  <strong>
+                    {formatMoney(
+                      loan.payments.reduce((s, p) => s + p.interestPaid, 0),
                     )}
                   </strong>
                 </div>
               </div>
-              {loan.payments.length === 0 && (
+              {loan.payments.length === 0 && !readOnly && (
                 <div className="actions">
                   <button
                     type="button"

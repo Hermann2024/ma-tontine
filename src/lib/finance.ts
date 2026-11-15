@@ -1,6 +1,7 @@
 import {
   INTEREST_RATE,
   LOAN_DURATION_MONTHS,
+  emptySessionBureau,
   type Loan,
   type LoanPayment,
   type Member,
@@ -24,6 +25,7 @@ export function emptyEntry(memberId: string): MemberEntry {
     fondDeCaisse: 0,
     emprunt: 0,
     remboursement: 0,
+    remboursementInteret: 0,
   }
 }
 
@@ -39,8 +41,11 @@ export function createSession(
     month,
     day,
     beneficiaryId: null,
+    beneficiaries: [],
+    bureau: emptySessionBureau(),
     entries: members.map((m) => emptyEntry(m.id)),
     compteRendu: '',
+    closed: false,
   }
 }
 
@@ -56,14 +61,45 @@ export function sessionDateIso(session: MonthSession): string {
   return `${session.year}-${m}-${d}`
 }
 
-/** Intérêt courant = 5 % du capital restant */
+/** Intérêt théorique à 5 % du capital restant (nouvelle période) */
 export function interestOnRemaining(loan: Loan): number {
   return round2(loan.remainingPrincipal * loan.interestRate)
 }
 
-/** Total encore dû = capital restant + 5 % */
+/** Intérêt encore dû sur la période en cours */
+export function interestRemainingOnPeriod(loan: Loan): number {
+  const due = round2(loan.currentPeriodInterest ?? interestOnRemaining(loan))
+  const paid = round2(loan.currentPeriodInterestPaid ?? 0)
+  return round2(Math.max(0, due - paid))
+}
+
+/** Total encore dû = capital restant + intérêts de la période */
 export function totalDue(loan: Loan): number {
-  return round2(loan.remainingPrincipal + interestOnRemaining(loan))
+  return round2(loan.remainingPrincipal + interestRemainingOnPeriod(loan))
+}
+
+function periodInterestForPrincipal(principal: number, rate: number): number {
+  return round2(Math.max(0, principal) * rate)
+}
+
+export function normalizeLoan(loan: Loan): Loan {
+  const rate = loan.interestRate ?? INTEREST_RATE
+  const remainingPrincipal = round2(loan.remainingPrincipal)
+  const currentPeriodInterest =
+    loan.currentPeriodInterest != null &&
+    Number.isFinite(loan.currentPeriodInterest)
+      ? round2(loan.currentPeriodInterest)
+      : periodInterestForPrincipal(remainingPrincipal, rate)
+  const currentPeriodInterestPaid = round2(
+    loan.currentPeriodInterestPaid ?? 0,
+  )
+  return {
+    ...loan,
+    interestRate: rate,
+    remainingPrincipal,
+    currentPeriodInterest,
+    currentPeriodInterestPaid,
+  }
 }
 
 export function createLoan(
@@ -72,59 +108,164 @@ export function createLoan(
   amount: number,
   borrowDate: string,
 ): Loan {
+  const principal = round2(amount)
   return {
     id: uid(),
     memberId,
     sessionId,
-    originalAmount: amount,
-    remainingPrincipal: amount,
+    originalAmount: principal,
+    remainingPrincipal: principal,
     interestRate: INTEREST_RATE,
     borrowDate,
     dueDate: addMonths(borrowDate, LOAN_DURATION_MONTHS),
-    status: amount > 0 ? 'actif' : 'rembourse',
+    status: principal > 0 ? 'actif' : 'rembourse',
     payments: [],
+    currentPeriodInterest: periodInterestForPrincipal(principal, INTEREST_RATE),
+    currentPeriodInterestPaid: 0,
+  }
+}
+
+function loanIsSettled(loan: Loan): boolean {
+  return (
+    loan.remainingPrincipal <= 0.009 && interestRemainingOnPeriod(loan) <= 0.009
+  )
+}
+
+/**
+ * Remboursement de capital uniquement (colonne Remboursement).
+ */
+export function applyPrincipalPayment(
+  loan: Loan,
+  amount: number,
+  sessionId: string,
+  date: string,
+): Loan {
+  const base = normalizeLoan(loan)
+  if (amount <= 0 || base.remainingPrincipal <= 0) return base
+
+  const principalPaid = round2(
+    Math.min(round2(amount), base.remainingPrincipal),
+  )
+  if (principalPaid <= 0) return base
+
+  const remainingPrincipal = round2(base.remainingPrincipal - principalPaid)
+  const payment: LoanPayment = {
+    id: uid(),
+    sessionId,
+    date,
+    amount: principalPaid,
+    principalPaid,
+    interestPaid: 0,
+    kind: 'principal',
+  }
+
+  let next: Loan = {
+    ...base,
+    remainingPrincipal: remainingPrincipal <= 0.009 ? 0 : remainingPrincipal,
+    payments: [...base.payments, payment],
+  }
+
+  if (next.remainingPrincipal <= 0.009) {
+    next = {
+      ...next,
+      remainingPrincipal: 0,
+      currentPeriodInterest: interestRemainingOnPeriod(next),
+      currentPeriodInterestPaid: 0,
+    }
+  }
+
+  const settled = loanIsSettled(next)
+  return {
+    ...next,
+    status: settled ? 'rembourse' : 'actif',
+    repaidAt: settled ? date : undefined,
   }
 }
 
 /**
- * Applique un paiement (partiel ou total) au prorata capital / intérêt.
- * Après paiement, l'intérêt des mois suivants = 5 % du nouveau capital restant.
+ * Paiement d'intérêts (colonne Remboursement intérêt).
+ * Quand la période (5 %) est soldée → prolongation de 2 mois + nouveaux intérêts 5 %.
  */
+export function applyInterestPayment(
+  loan: Loan,
+  amount: number,
+  sessionId: string,
+  date: string,
+): Loan {
+  let next = normalizeLoan(loan)
+  let left = round2(amount)
+  if (left <= 0) return next
+
+  let applied = false
+
+  while (left > 0.009) {
+    let interestLeft = interestRemainingOnPeriod(next)
+    if (interestLeft <= 0.009) {
+      if (next.remainingPrincipal <= 0.009) break
+      // Nouvelle période déjà ouverte sans paiement : rien à faire
+      break
+    }
+
+    const pay = round2(Math.min(left, interestLeft))
+    const periodPaid = round2(next.currentPeriodInterestPaid + pay)
+    const periodComplete = periodPaid + 0.009 >= next.currentPeriodInterest
+    left = round2(left - pay)
+    applied = true
+
+    const extendsLoan =
+      periodComplete && next.remainingPrincipal > 0.009
+
+    const payment: LoanPayment = {
+      id: uid(),
+      sessionId,
+      date,
+      amount: pay,
+      principalPaid: 0,
+      interestPaid: pay,
+      kind: 'interest',
+      extended: extendsLoan,
+    }
+
+    if (extendsLoan) {
+      next = {
+        ...next,
+        payments: [...next.payments, payment],
+        dueDate: addMonths(next.dueDate, LOAN_DURATION_MONTHS),
+        currentPeriodInterest: periodInterestForPrincipal(
+          next.remainingPrincipal,
+          next.interestRate,
+        ),
+        currentPeriodInterestPaid: 0,
+      }
+    } else {
+      next = {
+        ...next,
+        payments: [...next.payments, payment],
+        currentPeriodInterestPaid: periodComplete
+          ? next.currentPeriodInterest
+          : periodPaid,
+      }
+    }
+  }
+
+  if (!applied) return normalizeLoan(loan)
+
+  const settled = loanIsSettled(next)
+  return {
+    ...next,
+    status: settled ? 'rembourse' : 'actif',
+    repaidAt: settled ? date : undefined,
+  }
+}
+
+/** @deprecated compat anciens paiements mixtes */
 export function applyPaymentToLoan(
   loan: Loan,
   amount: number,
   sessionId: string,
   date: string,
 ): Loan {
-  if (amount <= 0 || loan.remainingPrincipal <= 0) return loan
-
-  const due = totalDue(loan)
-  const pay = Math.min(round2(amount), due)
-  if (pay <= 0) return loan
-
-  const share = pay / due
-  const principalPaid = round2(loan.remainingPrincipal * share)
-  const interestPaid = round2(pay - principalPaid)
-  const remainingPrincipal = round2(loan.remainingPrincipal - principalPaid)
-
-  const payment: LoanPayment = {
-    id: uid(),
-    sessionId,
-    date,
-    amount: pay,
-    principalPaid,
-    interestPaid,
-  }
-
-  const fullyPaid = remainingPrincipal <= 0.009
-
-  return {
-    ...loan,
-    remainingPrincipal: fullyPaid ? 0 : remainingPrincipal,
-    payments: [...loan.payments, payment],
-    status: fullyPaid ? 'rembourse' : 'actif',
-    repaidAt: fullyPaid ? date : undefined,
-  }
+  return applyPrincipalPayment(loan, amount, sessionId, date)
 }
 
 /** Rejoue les paiements d'un emprunt après modification du capital initial */
@@ -133,19 +274,96 @@ export function rebuildLoanFromScratch(
   originalAmount: number,
 ): Loan {
   let next: Loan = {
-    ...loan,
-    originalAmount,
-    remainingPrincipal: originalAmount,
-    status: originalAmount > 0 ? 'actif' : 'rembourse',
-    repaidAt: undefined,
-    payments: [],
+    ...createLoan(loan.memberId, loan.sessionId, originalAmount, loan.borrowDate),
+    id: loan.id,
   }
 
   for (const p of loan.payments) {
-    next = applyPaymentToLoan(next, p.amount, p.sessionId, p.date)
+    if (p.kind === 'interest' || (p.interestPaid > 0 && p.principalPaid <= 0)) {
+      next = applyInterestPayment(next, p.interestPaid || p.amount, p.sessionId, p.date)
+    } else if (
+      p.kind === 'principal' ||
+      (p.principalPaid > 0 && p.interestPaid <= 0)
+    ) {
+      next = applyPrincipalPayment(
+        next,
+        p.principalPaid || p.amount,
+        p.sessionId,
+        p.date,
+      )
+    } else {
+      // Ancien format mixte : capital puis intérêts
+      if (p.principalPaid > 0) {
+        next = applyPrincipalPayment(next, p.principalPaid, p.sessionId, p.date)
+      }
+      if (p.interestPaid > 0) {
+        next = applyInterestPayment(next, p.interestPaid, p.sessionId, p.date)
+      }
+    }
   }
 
   return next
+}
+
+/**
+ * Retire les paiements d'une réunion d'un certain type, puis reconstruit l'emprunt.
+ */
+function stripSessionPaymentsAndRebuild(
+  loan: Loan,
+  sessionId: string,
+  kind: 'principal' | 'interest',
+): Loan {
+  const kept: LoanPayment[] = []
+  let changed = false
+
+  for (const p of loan.payments) {
+    if (p.sessionId !== sessionId) {
+      kept.push(p)
+      continue
+    }
+    if (p.kind === kind) {
+      changed = true
+      continue
+    }
+    if (p.kind === 'principal' || p.kind === 'interest') {
+      kept.push(p)
+      continue
+    }
+    // Ancien paiement mixte / non typé
+    if (kind === 'principal') {
+      changed = true
+      if ((p.interestPaid ?? 0) > 0) {
+        kept.push({
+          ...p,
+          amount: p.interestPaid,
+          principalPaid: 0,
+          kind: 'interest',
+        })
+      }
+    } else {
+      changed = true
+      if ((p.principalPaid ?? 0) > 0) {
+        kept.push({
+          ...p,
+          amount: p.principalPaid,
+          interestPaid: 0,
+          kind: 'principal',
+        })
+      } else if ((p.interestPaid ?? 0) <= 0 && p.amount > 0) {
+        // Tout était capital dans l'ancien modèle mixte sans détail
+        continue
+      } else {
+        kept.push(p)
+        changed = false
+      }
+    }
+  }
+
+  if (!changed) return normalizeLoan(loan)
+  return rebuildLoanFromScratch(
+    { ...loan, payments: kept },
+    loan.originalAmount,
+  )
 }
 
 /**
@@ -182,8 +400,7 @@ export function syncBorrowForSession(
 }
 
 /**
- * Synchronise la colonne Remboursement : le montant saisi = total payé
- * sur cette réunion, réparti sur les emprunts actifs du membre (plus anciens d'abord).
+ * Synchronise la colonne Remboursement (capital) sur les emprunts du membre (FIFO).
  */
 export function syncRepaymentForSession(
   loans: Loan[],
@@ -194,40 +411,79 @@ export function syncRepaymentForSession(
   const date = sessionDateIso(session)
   const target = Math.max(0, round2(amount))
 
-  // 1. Retirer les anciens paiements de cette réunion et restaurer le capital
-  let working = loans.map((loan) => {
-    if (loan.memberId !== memberId) return loan
-    const kept = loan.payments.filter((p) => p.sessionId !== session.id)
-    const removed = loan.payments.filter((p) => p.sessionId === session.id)
-    if (removed.length === 0) return loan
-
-    const principalRestored = round2(
-      removed.reduce((s, p) => s + p.principalPaid, 0),
-    )
-    const remainingPrincipal = round2(loan.remainingPrincipal + principalRestored)
-    return {
-      ...loan,
-      remainingPrincipal,
-      payments: kept,
-      status: remainingPrincipal > 0 ? ('actif' as const) : loan.status,
-      repaidAt: remainingPrincipal > 0 ? undefined : loan.repaidAt,
-    }
-  })
+  let working = loans.map((loan) =>
+    loan.memberId === memberId
+      ? stripSessionPaymentsAndRebuild(loan, session.id, 'principal')
+      : loan,
+  )
 
   if (target <= 0) return working
 
-  // 2. Appliquer le nouveau montant sur les emprunts actifs (FIFO)
   let left = target
   const order = [...working]
     .filter((l) => l.memberId === memberId && l.remainingPrincipal > 0)
-    .sort((a, b) => a.borrowDate.localeCompare(b.borrowDate) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        a.borrowDate.localeCompare(b.borrowDate) || a.id.localeCompare(b.id),
+    )
 
   for (const loan of order) {
     if (left <= 0) break
-    const due = totalDue(loan)
-    const pay = Math.min(left, due)
+    const pay = Math.min(left, loan.remainingPrincipal)
     working = working.map((l) =>
-      l.id === loan.id ? applyPaymentToLoan(l, pay, session.id, date) : l,
+      l.id === loan.id
+        ? applyPrincipalPayment(l, pay, session.id, date)
+        : l,
+    )
+    left = round2(left - pay)
+  }
+
+  return working
+}
+
+/**
+ * Synchronise la colonne Remboursement intérêt (5 % / période, prolongation).
+ */
+export function syncInterestRepaymentForSession(
+  loans: Loan[],
+  memberId: string,
+  session: MonthSession,
+  amount: number,
+): Loan[] {
+  const date = sessionDateIso(session)
+  const target = Math.max(0, round2(amount))
+
+  let working = loans.map((loan) =>
+    loan.memberId === memberId
+      ? stripSessionPaymentsAndRebuild(loan, session.id, 'interest')
+      : loan,
+  )
+
+  if (target <= 0) return working
+
+  let left = target
+  const order = [...working]
+    .filter(
+      (l) =>
+        l.memberId === memberId &&
+        l.status === 'actif' &&
+        (l.remainingPrincipal > 0 || interestRemainingOnPeriod(l) > 0),
+    )
+    .sort(
+      (a, b) =>
+        a.borrowDate.localeCompare(b.borrowDate) || a.id.localeCompare(b.id),
+    )
+
+  for (const loan of order) {
+    if (left <= 0) break
+    const before = working.find((l) => l.id === loan.id)!
+    const dueInterest = interestRemainingOnPeriod(before)
+    if (dueInterest <= 0) continue
+    const pay = Math.min(left, dueInterest)
+    working = working.map((l) =>
+      l.id === loan.id
+        ? applyInterestPayment(l, pay, session.id, date)
+        : l,
     )
     left = round2(left - pay)
   }
@@ -243,7 +499,9 @@ export function sessionTotals(session: MonthSession) {
       projet: acc.projet + e.projet,
       fondDeCaisse: acc.fondDeCaisse + e.fondDeCaisse,
       emprunt: acc.emprunt + e.emprunt,
-      remboursement: acc.remboursement + e.remboursement,
+      remboursement: acc.remboursement + (e.remboursement || 0),
+      remboursementInteret:
+        acc.remboursementInteret + (e.remboursementInteret || 0),
     }),
     {
       cotisation: 0,
@@ -252,6 +510,7 @@ export function sessionTotals(session: MonthSession) {
       fondDeCaisse: 0,
       emprunt: 0,
       remboursement: 0,
+      remboursementInteret: 0,
     },
   )
 }

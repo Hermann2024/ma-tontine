@@ -445,12 +445,12 @@ h3 {
   border-radius: 9px;
 }
 
-/* ——— Table ——— */
+/* ——— Table de base ——— */
 .table-wrap {
   overflow-x: auto;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.65);
+  border-radius: 14px;
+  border: 1px solid #b7c4c6;
+  background: #fff;
 }
 
 table {
@@ -461,59 +461,81 @@ table {
 
 th,
 td {
-  padding: 0.78rem 0.7rem;
+  padding: 0.55rem 0.5rem;
   text-align: left;
-  border-bottom: 1px solid var(--line);
   vertical-align: middle;
+  border: 1px solid #c5d0d2;
+  background: #fff;
 }
 
 th {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--foam);
-  background: linear-gradient(180deg, var(--lagoon) 0%, var(--lagoon-deep) 100%);
+  letter-spacing: 0.05em;
+  color: var(--lagoon-deep);
+  background: #e4eef0;
   position: sticky;
   top: 0;
+  z-index: 1;
   white-space: nowrap;
   font-weight: 700;
 }
 
-tbody tr {
-  transition: background 0.2s var(--ease);
+tbody tr:nth-child(even) td {
+  background: #f7fbfb;
 }
 
-tbody tr:hover {
-  background: var(--mango-wash);
+tbody tr:hover td {
+  background: #eef7f4;
 }
 
-tbody tr.beneficiary {
-  background: var(--lagoon-wash);
+tbody tr.beneficiary td {
+  background: #dff0f2;
 }
 
-tbody tr.beneficiary:hover {
-  background: rgba(4, 91, 98, 0.14);
+tbody tr.beneficiary:hover td {
+  background: #d0e9ec;
 }
 
-td input[type='number'] {
+td input[type='number'],
+td input.pot-amount-input,
+td input[type='text'] {
   width: 100%;
-  min-width: 88px;
+  min-width: 72px;
+  height: 100%;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: 8px;
-  padding: 0.42rem 0.48rem;
-  transition: border-color 0.15s, background 0.15s;
+  border-radius: 0;
+  padding: 0.35rem 0.4rem;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+
+td input.pot-amount-input {
+  min-width: 88px;
+  font-weight: 700;
+  color: var(--lagoon-deep);
+  background: #eaf5f6;
+}
+
+.pot-share-card input.pot-amount-input {
+  font-size: 1.1rem;
+  font-weight: 700;
 }
 
 td input[type='number']:hover,
-td input[type='number']:focus {
-  border-color: var(--line-strong);
+td input[type='number']:focus,
+td input.pot-amount-input:hover,
+td input.pot-amount-input:focus,
+td input[type='text']:hover,
+td input[type='text']:focus {
+  border-color: var(--lagoon);
   background: #fff;
   outline: none;
-  box-shadow: 0 0 0 3px rgba(4, 91, 98, 0.1);
+  box-shadow: inset 0 0 0 1px var(--lagoon);
 }
 
-td input[type='radio'] {
+td input[type='radio'],
+td input[type='checkbox'] {
   accent-color: var(--lagoon);
   width: 1.05rem;
   height: 1.05rem;
@@ -542,8 +564,236 @@ td input[type='radio'] {
 }
 
 tfoot td {
-  background: rgba(240, 162, 2, 0.12);
+  background: #fff4d6;
+  border-color: #e2d2a0;
+  font-weight: 700;
+}
+
+/* ——— Style Excel (membres + échéanciers) ——— */
+.excel-sheet {
+  overflow-x: auto;
+  border: 1px solid #8aa0a4;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+}
+
+.excel-sheet table,
+table.excel-grid {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  min-width: 960px;
+  table-layout: auto;
+}
+
+.excel-sheet th,
+.excel-sheet td,
+table.excel-grid th,
+table.excel-grid td {
+  border: 1px solid #b0bdc0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  background: #fff;
+  font-size: 0.9rem;
+}
+
+.excel-sheet th,
+table.excel-grid th {
+  background: #dce8ea;
+  color: #12383c;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 700;
+  padding: 0.55rem 0.45rem;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  border-bottom: 1px solid #8aa0a4;
+}
+
+.excel-sheet td,
+table.excel-grid td {
+  min-height: 2.2rem;
+  padding: 0.15rem;
+  vertical-align: middle;
+}
+
+.excel-sheet tbody tr:nth-child(even) td,
+table.excel-grid tbody tr:nth-child(even) td {
+  background: #f4f8f8;
+}
+
+.excel-sheet tbody tr:hover td,
+table.excel-grid tbody tr:hover td {
+  background: #e7f3f0;
+}
+
+.excel-sheet tbody tr.beneficiary td,
+table.excel-grid tbody tr.beneficiary td {
+  background: #d5ecef;
+}
+
+.excel-sheet tbody tr.beneficiary:hover td,
+table.excel-grid tbody tr.beneficiary:hover td {
+  background: #c5e4e8;
+}
+
+.excel-sheet td > *,
+table.excel-grid td > * {
+  width: 100%;
+}
+
+.excel-sheet td input[type='number'],
+.excel-sheet td input.pot-amount-input,
+.excel-sheet td input[type='text'],
+.excel-sheet td select,
+table.excel-grid td input[type='number'],
+table.excel-grid td input.pot-amount-input,
+table.excel-grid td input[type='text'],
+table.excel-grid td select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.4rem 0.45rem;
+  box-shadow: none;
+}
+
+.excel-sheet td input.pot-amount-input,
+table.excel-grid td input.pot-amount-input {
+  background: #e8f4f5;
+  font-weight: 700;
+  color: var(--lagoon-deep);
+}
+
+.excel-sheet td input:focus,
+.excel-sheet td select:focus,
+table.excel-grid td input:focus,
+table.excel-grid td select:focus {
+  outline: 2px solid var(--lagoon);
+  outline-offset: -2px;
+  background: #fff8e8;
+  z-index: 1;
+  position: relative;
+}
+
+.excel-sheet td input[type='checkbox'],
+table.excel-grid td input[type='checkbox'] {
+  width: 1.05rem;
+  min-width: 1.05rem;
+  margin: 0 auto;
+  display: block;
+}
+
+.excel-sheet .name-cell,
+table.excel-grid .name-cell {
+  padding: 0.45rem 0.55rem;
+}
+
+.excel-sheet tfoot td,
+table.excel-grid tfoot td {
+  background: #fff0c2;
+  border-color: #c9b57a;
+  font-weight: 700;
+  padding: 0.5rem 0.55rem;
+}
+
+.excel-sheet tfoot tr.pot-dons-row td,
+table.excel-grid tfoot tr.pot-dons-row td {
+  background: #f2f7f6;
+  border-color: #b0bdc0;
+  font-weight: 500;
+  padding: 0.7rem 0.85rem;
+}
+
+.pot-dons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.1rem;
+}
+
+.pot-dons-label {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.pot-dons-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pot-don-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.pot-don-name {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--lagoon-deep);
+  letter-spacing: 0.01em;
+}
+
+.pot-don-amount {
+  font-size: 0.84rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.pot-don-item + .pot-don-item {
+  padding-left: 1.25rem;
+  border-left: 1px solid rgba(11, 46, 51, 0.12);
+}
+
+.excel-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0;
+  border: 1px solid #b0bdc0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 0.65rem;
+}
+
+.excel-meta-grid > div {
+  border-right: 1px solid #b0bdc0;
+  border-bottom: 1px solid #b0bdc0;
+  padding: 0.55rem 0.65rem;
+  background: #fff;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+.excel-meta-grid > div:nth-child(even) {
+  background: #f4f8f8;
+}
+
+.excel-meta-grid strong {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--ink);
+  font-weight: 700;
 }
 
 /* ——— Badges ——— */
@@ -575,6 +825,465 @@ tfoot td {
 .badge-teal {
   background: var(--lagoon-wash);
   color: var(--lagoon);
+}
+
+/* ——— Répartition du pot ——— */
+.pot-share-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  padding: 0.35rem;
+  border-radius: 14px;
+  background: rgba(4, 91, 98, 0.04);
+  border: 1px dashed rgba(4, 91, 98, 0.14);
+}
+
+.pot-share-stat {
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.98),
+    rgba(238, 247, 245, 0.9)
+  );
+  box-shadow: 0 6px 14px rgba(3, 63, 68, 0.05);
+}
+
+.pot-share-stat span {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--ink-soft);
+  font-weight: 700;
+  margin-bottom: 0.3rem;
+}
+
+.pot-share-stat strong {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  color: var(--lagoon);
+}
+
+.pot-share-stat.is-ok {
+  border-color: rgba(31, 122, 85, 0.35);
+  background: rgba(31, 122, 85, 0.08);
+}
+
+.pot-share-stat.is-ok strong {
+  color: var(--ok);
+}
+
+.pot-share-stat.is-warn {
+  border-color: rgba(240, 162, 2, 0.4);
+  background: var(--mango-wash);
+}
+
+.pot-share-stat.is-warn strong {
+  color: var(--warn);
+}
+
+.pot-share-stat.is-bad {
+  border-color: rgba(196, 73, 58, 0.35);
+  background: rgba(196, 73, 58, 0.08);
+}
+
+.pot-share-stat.is-bad strong {
+  color: var(--coral);
+}
+
+.pot-share-stat.is-retour {
+  border-color: rgba(4, 91, 98, 0.35);
+  background: var(--lagoon-wash);
+}
+
+.pot-share-stat.is-retour strong {
+  color: var(--lagoon-deep);
+}
+
+.pot-share-hint {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  background: var(--lagoon-wash);
+  border: 1px solid rgba(4, 91, 98, 0.2);
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.pot-share-hint strong {
+  color: var(--lagoon-deep);
+}
+
+.pot-share-meter.is-retour .pot-share-meter-fill {
+  background: var(--lagoon);
+}
+
+.pot-share-meter {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(15, 61, 62, 0.08);
+  overflow: hidden;
+  margin-bottom: 1rem;
+}
+
+.pot-share-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lagoon);
+  transition: width 0.35s var(--ease), background 0.25s var(--ease);
+}
+
+.pot-share-meter.is-ok .pot-share-meter-fill {
+  background: var(--ok);
+}
+
+.pot-share-meter.is-warn .pot-share-meter-fill {
+  background: var(--mango);
+}
+
+.pot-share-meter.is-bad .pot-share-meter-fill {
+  background: var(--coral);
+}
+
+.pot-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+
+.pot-share-actions .field {
+  min-width: 220px;
+  flex: 1;
+}
+
+.pot-share-empty {
+  text-align: left;
+  padding: 1rem 1.1rem;
+  line-height: 1.5;
+}
+
+.pot-share-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.75rem;
+  padding: 0.35rem;
+  border-radius: 16px;
+  background: rgba(4, 91, 98, 0.04);
+  border: 1px dashed rgba(4, 91, 98, 0.16);
+}
+
+.pot-share-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.85rem 0.9rem;
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.98), rgba(238, 247, 245, 0.88));
+  display: grid;
+  gap: 0.65rem;
+  box-shadow: 0 8px 20px rgba(3, 63, 68, 0.06);
+  transition: transform 0.22s var(--ease), border-color 0.22s var(--ease);
+}
+
+.pot-share-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(4, 91, 98, 0.28);
+}
+
+.pot-share-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px dashed rgba(4, 91, 98, 0.14);
+}
+
+.pot-share-card header strong {
+  color: var(--lagoon-deep);
+  font-size: 1rem;
+}
+
+.pot-share-card .field {
+  padding: 0.55rem 0.6rem;
+  border-radius: 11px;
+  border: 1px solid rgba(4, 91, 98, 0.14);
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.pot-share-card .field input {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.pot-share-card-meta {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  padding: 0.45rem 0.55rem;
+  border-radius: 10px;
+  background: var(--lagoon-wash);
+}
+
+/* ——— Infos mois dernier ——— */
+.previous-month .panel-head {
+  align-items: center;
+}
+
+.retour-caisse-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.95rem 1.1rem;
+  border-radius: 14px;
+  background: linear-gradient(
+    120deg,
+    rgba(4, 91, 98, 0.12),
+    rgba(232, 184, 109, 0.18)
+  );
+  border: 1px solid rgba(4, 91, 98, 0.22);
+}
+
+.retour-caisse-banner span {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  color: var(--lagoon-deep);
+}
+
+.retour-caisse-banner strong {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  color: var(--lagoon);
+}
+
+.previous-month-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.75rem;
+  padding: 0.35rem;
+  border-radius: 16px;
+  background: rgba(4, 91, 98, 0.04);
+  border: 1px dashed rgba(4, 91, 98, 0.14);
+}
+
+.previous-month-block {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.95rem 1rem;
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.98),
+    rgba(238, 247, 245, 0.7)
+  );
+  box-shadow: 0 8px 18px rgba(3, 63, 68, 0.05);
+}
+
+.previous-month-block h3 {
+  margin: 0 0 0.7rem;
+  font-size: 0.95rem;
+  color: var(--lagoon-deep);
+}
+
+.previous-month-block ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.previous-month-block li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 61, 62, 0.08);
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.previous-month-block li span {
+  color: var(--ink-soft);
+}
+
+.previous-month-block li strong {
+  text-align: right;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.previous-month-block li.is-highlight {
+  background: var(--lagoon-wash);
+  margin: 0 -0.35rem;
+  padding: 0.4rem 0.35rem;
+  border-radius: 8px;
+  border-bottom: none;
+}
+
+.previous-month-block li.is-highlight strong {
+  color: var(--lagoon);
+}
+
+.previous-month-wrap {
+  max-width: 60%;
+  word-break: break-word;
+}
+
+.previous-month-muted {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.previous-month-cr {
+  margin: 0.85rem 0 0;
+  padding: 0.7rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(15, 61, 62, 0.05);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+/* ——— Contrôle & sûreté ——— */
+.session-closed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1.1rem;
+  border-radius: 14px;
+  background: rgba(31, 122, 85, 0.1);
+  border: 1px solid rgba(31, 122, 85, 0.28);
+}
+
+.session-closed-banner-top {
+  margin-bottom: 0;
+}
+
+.session-closed-banner strong {
+  color: var(--ok);
+}
+
+.session-closed-banner span {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.integrity-cash {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 1.1rem;
+  padding: 0.35rem;
+  border-radius: 14px;
+  background: rgba(4, 91, 98, 0.04);
+  border: 1px dashed rgba(4, 91, 98, 0.14);
+}
+
+.integrity-subtitle {
+  margin: 0.4rem 0 0.65rem;
+  font-size: 0.95rem;
+  color: var(--lagoon-deep);
+}
+
+.integrity-list {
+  list-style: none;
+  margin: 0 0 1.1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.integrity-list li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.integrity-list li strong {
+  display: block;
+  font-size: 0.92rem;
+}
+
+.integrity-list li p {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.integrity-pill {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.28rem 0.5rem;
+  border-radius: 7px;
+}
+
+.integrity-ok {
+  border-color: rgba(31, 122, 85, 0.28) !important;
+  background: rgba(31, 122, 85, 0.06) !important;
+}
+
+.integrity-ok .integrity-pill {
+  background: rgba(31, 122, 85, 0.16);
+  color: var(--ok);
+}
+
+.integrity-warn {
+  border-color: rgba(240, 162, 2, 0.35) !important;
+  background: rgba(240, 162, 2, 0.08) !important;
+}
+
+.integrity-warn .integrity-pill {
+  background: rgba(240, 162, 2, 0.18);
+  color: var(--warn);
+}
+
+.integrity-error {
+  border-color: rgba(196, 73, 58, 0.35) !important;
+  background: rgba(196, 73, 58, 0.08) !important;
+}
+
+.integrity-error .integrity-pill {
+  background: rgba(196, 73, 58, 0.14);
+  color: var(--coral);
+}
+
+.integrity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  margin-top: 0.35rem;
+}
+
+.integrity-blocked-hint {
+  font-size: 0.88rem;
+  color: var(--coral);
 }
 
 .actions {
@@ -615,18 +1324,19 @@ tfoot td {
 /* ——— Loans ——— */
 .loan-list {
   display: grid;
-  gap: 0.85rem;
+  gap: 0.75rem;
 }
 
 .loan-card {
   display: grid;
-  gap: 0.65rem;
-  padding: 1rem 1.1rem;
+  gap: 0.7rem;
+  padding: 0.85rem;
   border-radius: 16px;
   border: 1px solid var(--line);
   background:
     linear-gradient(145deg, rgba(255, 255, 255, 0.95), rgba(238, 247, 245, 0.88));
   transition: transform 0.25s var(--ease), border-color 0.25s var(--ease);
+  box-shadow: 0 8px 18px rgba(3, 63, 68, 0.05);
 }
 
 .loan-card:hover {
@@ -639,6 +1349,10 @@ tfoot td {
   justify-content: space-between;
   gap: 0.75rem;
   align-items: center;
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  background: var(--lagoon-wash);
+  border: 1px solid rgba(4, 91, 98, 0.12);
 }
 
 .loan-card header strong {
@@ -649,13 +1363,22 @@ tfoot td {
 
 .loan-card .meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 0.55rem;
-  font-size: 0.9rem;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.45rem;
+  font-size: 0.88rem;
   color: var(--ink-soft);
 }
 
+.loan-card .meta > div {
+  padding: 0.55rem 0.65rem;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 61, 62, 0.1);
+  background: rgba(255, 255, 255, 0.88);
+}
+
 .loan-card .meta strong {
+  display: block;
+  margin-top: 0.2rem;
   color: var(--ink);
   font-weight: 700;
 }

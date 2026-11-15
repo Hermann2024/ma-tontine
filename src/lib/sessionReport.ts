@@ -6,6 +6,13 @@ import {
   sessionTotals,
   totalDue,
 } from './finance'
+import {
+  computePotShareSummary,
+  formatBeneficiariesLabel,
+  isSessionBeneficiary,
+  normalizeSessionBeneficiaries,
+  potTotalFromCotisations,
+} from './beneficiaries'
 import { displayName } from './members'
 import { computeYearPotSchedules } from './potSchedule'
 import { MONTHS_FR, type Loan, type Member, type MonthSession } from '../types'
@@ -29,9 +36,11 @@ export function downloadSessionReport(params: {
   const { session, members, loans, sessions } = params
   const memberMap = new Map(members.map((m) => [m.id, m]))
   const totals = sessionTotals(session)
-  const beneficiary = session.beneficiaryId
-    ? memberMap.get(session.beneficiaryId)
-    : undefined
+  const benefShares = normalizeSessionBeneficiaries(session)
+  const potShare = computePotShareSummary(
+    session,
+    potTotalFromCotisations(session),
+  )
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const pageWidth = doc.internal.pageSize.getWidth()
@@ -51,16 +60,39 @@ export function downloadSessionReport(params: {
   doc.setFontSize(10)
   let y = 36
 
+  const bureau = session.bureau
+  const nameOf = (id: string | null | undefined) => {
+    if (!id) return '—'
+    const m = memberMap.get(id)
+    return m ? displayName(m) : '—'
+  }
+
   doc.setFont('helvetica', 'bold')
   doc.text(
-    `Beneficiaire du pot : ${beneficiary ? displayName(beneficiary) : 'Non designe'}`,
+    `Bureau du jour : President ${nameOf(bureau?.presidentId)}  |  Tresorier ${nameOf(bureau?.tresorierId)}  |  Censeur ${nameOf(bureau?.censeurId)}  |  Commissaire ${nameOf(bureau?.commissaireId)}`,
+    14,
+    y,
+  )
+  y += 6
+  doc.text(
+    `Beneficiaires du pot : ${
+      benefShares.length
+        ? formatBeneficiariesLabel(session, members)
+        : 'Non designates'
+    }`,
     14,
     y,
   )
   y += 6
   doc.setFont('helvetica', 'normal')
   doc.text(
-    `Pot : ${money(totals.cotisation)}  |  Fond de caisse : ${money(totals.fondDeCaisse)}  |  Emprunts : ${money(totals.emprunt)}  |  Remboursements : ${money(totals.remboursement)}`,
+    `Cotisations : ${money(totals.cotisation)}  |  Pris : ${money(potShare.allocated)}  |  Retour en caisse : ${money(potShare.retourEnCaisse)}  |  Fond de caisse : ${money(totals.fondDeCaisse)}`,
+    14,
+    y,
+  )
+  y += 5
+  doc.text(
+    `Emprunts : ${money(totals.emprunt)}  |  Remb. capital : ${money(totals.remboursement)}  |  Remb. interets : ${money(totals.remboursementInteret)}`,
     14,
     y,
   )
@@ -68,16 +100,18 @@ export function downloadSessionReport(params: {
 
   const body = session.entries.map((entry) => {
     const member = memberMap.get(entry.memberId)
-    const isBenef = session.beneficiaryId === entry.memberId
+    const isBenef = isSessionBeneficiary(session, entry.memberId)
+    const share = benefShares.find((b) => b.memberId === entry.memberId)
     return [
       member ? displayName(member) : '—',
-      isBenef ? 'Oui' : '',
+      isBenef ? money(share?.amount ?? 0) : '',
       money(entry.cotisation),
       money(entry.repas),
       money(entry.projet),
       money(entry.fondDeCaisse),
       money(entry.emprunt),
-      money(entry.remboursement),
+      money(entry.remboursement || 0),
+      money(entry.remboursementInteret || 0),
     ]
   })
 
@@ -90,6 +124,7 @@ export function downloadSessionReport(params: {
     money(totals.fondDeCaisse),
     money(totals.emprunt),
     money(totals.remboursement),
+    money(totals.remboursementInteret),
   ])
 
   autoTable(doc, {
@@ -97,13 +132,14 @@ export function downloadSessionReport(params: {
     head: [
       [
         'Membre',
-        'Benef.',
+        'Pot recu',
         'Cotisation',
         'Repas',
         'Projet',
         'Fond de caisse',
         'Emprunt',
-        'Remboursement',
+        'Remb. capital',
+        'Remb. interet',
       ],
     ],
     body,

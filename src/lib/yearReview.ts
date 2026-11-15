@@ -6,7 +6,8 @@ import {
   type MonthSession,
 } from '../types'
 import { aidToReplenish, ensureAidBalances } from './aidFund'
-import { computeYearEndSettlement, round2, sessionTotals } from './finance'
+import { beneficiaryAmount, isSessionBeneficiary } from './beneficiaries'
+import { computeYearEndSettlement, round2 } from './finance'
 import { computeYearPotSchedules } from './potSchedule'
 
 export interface MemberYearReview {
@@ -17,6 +18,7 @@ export interface MemberYearReview {
   fondDeCaisse: number
   emprunt: number
   remboursement: number
+  remboursementInteret: number
   potsRecus: number
   potsCount: number
   epargneInterets: number
@@ -59,6 +61,7 @@ export function computeMemberYearReviews(
     let fondDeCaisse = 0
     let emprunt = 0
     let remboursement = 0
+    let remboursementInteret = 0
     let potsRecus = 0
     let potsCount = 0
 
@@ -71,10 +74,11 @@ export function computeMemberYearReviews(
         fondDeCaisse += entry.fondDeCaisse || 0
         emprunt += entry.emprunt || 0
         remboursement += entry.remboursement || 0
+        remboursementInteret += entry.remboursementInteret || 0
       }
-      if (session.beneficiaryId === m.id) {
+      if (isSessionBeneficiary(session, m.id)) {
         potsCount += 1
-        potsRecus += sessionTotals(session).cotisation
+        potsRecus += beneficiaryAmount(session, m.id)
       }
     }
 
@@ -141,6 +145,7 @@ export function computeMemberYearReviews(
       fondDeCaisse: round2(fondDeCaisse),
       emprunt: round2(emprunt),
       remboursement: round2(remboursement),
+      remboursementInteret: round2(remboursementInteret),
       potsRecus: round2(potsRecus),
       potsCount,
       epargneInterets: round2(epargneInterets),

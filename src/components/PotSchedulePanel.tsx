@@ -11,7 +11,8 @@ interface Props {
 
 function StatusBadge({ status }: { status: PotSchedule['status'] }) {
   if (status === 'solde') return <span className="badge badge-ok">Soldé</span>
-  if (status === 'en_attente') return <span className="badge badge-warn">Pot à saisir</span>
+  if (status === 'en_attente')
+    return <span className="badge badge-warn">Pot à saisir</span>
   return <span className="badge badge-teal">En cours</span>
 }
 
@@ -31,44 +32,53 @@ export function PotSchedulePanel({ year, asOfMonth, members, sessions }: Props) 
       ) : (
         <div className="loan-list">
           {schedules.map((s) => (
-            <article key={s.potSessionId} className="loan-card">
+            <article
+              key={`${s.potSessionId}-${s.memberId}`}
+              className="loan-card"
+            >
               <header>
                 <strong>{s.memberName}</strong>
                 <StatusBadge status={s.status} />
               </header>
 
-              <div className="meta">
+              <div className="excel-meta-grid">
                 <div>
-                  Pot reçu le : <strong>{s.potLabel}</strong>
+                  Pot reçu le
+                  <strong>{s.potLabel}</strong>
                 </div>
                 <div>
-                  Montant du pot : <strong>{formatMoney(s.potAmount)}</strong>
+                  Montant du pot
+                  <strong>{formatMoney(s.potAmount)}</strong>
                 </div>
                 <div>
-                  Déjà cotisé avant :{' '}
+                  Déjà cotisé avant
                   <strong>{formatMoney(s.previousCotisations)}</strong>
                 </div>
                 <div>
-                  Dette initiale : <strong>{formatMoney(s.initialRemaining)}</strong>
+                  Dette initiale
+                  <strong>{formatMoney(s.initialRemaining)}</strong>
                 </div>
                 <div>
-                  Cotisé depuis : <strong>{formatMoney(s.paidSincePot)}</strong>
+                  Cotisé depuis
+                  <strong>{formatMoney(s.paidSincePot)}</strong>
                 </div>
                 <div>
-                  Reste à cotiser : <strong>{formatMoney(s.remainingToPay)}</strong>
+                  Reste à cotiser
+                  <strong>{formatMoney(s.remainingToPay)}</strong>
                 </div>
                 <div>
-                  Mensualité ajustée :{' '}
+                  Mensualité ajustée
                   <strong>{formatMoney(s.nextInstallment)}</strong>
                 </div>
                 <div>
-                  Mois restants : <strong>{s.remainingMonths}</strong>
+                  Mois restants
+                  <strong>{s.remainingMonths}</strong>
                 </div>
               </div>
 
               {s.months.length > 0 && (
-                <div className="table-wrap" style={{ marginTop: '0.35rem' }}>
-                  <table style={{ minWidth: 520 }}>
+                <div className="excel-sheet">
+                  <table className="excel-grid" style={{ minWidth: 520 }}>
                     <thead>
                       <tr>
                         <th>Mois</th>
@@ -82,9 +92,10 @@ export function PotSchedulePanel({ year, asOfMonth, members, sessions }: Props) 
                       {s.months.map((m) => (
                         <tr key={m.month}>
                           <td className="name-cell">{m.label}</td>
-                          <td>{formatMoney(m.expected)}</td>
-                          <td>{formatMoney(m.paid)}</td>
+                          <td className="name-cell">{formatMoney(m.expected)}</td>
+                          <td className="name-cell">{formatMoney(m.paid)}</td>
                           <td
+                            className="name-cell"
                             style={{
                               color:
                                 m.variance < 0
@@ -96,7 +107,7 @@ export function PotSchedulePanel({ year, asOfMonth, members, sessions }: Props) 
                           >
                             {formatMoney(m.variance)}
                           </td>
-                          <td>
+                          <td className="name-cell">
                             <strong>{formatMoney(m.remainingAfter)}</strong>
                           </td>
                         </tr>

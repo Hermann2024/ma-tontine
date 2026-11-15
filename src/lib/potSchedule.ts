@@ -1,5 +1,10 @@
 import { MONTHS_FR, type Member, type MonthSession } from '../types'
-import { round2, sessionTotals } from './finance'
+import {
+  beneficiaryAmount,
+  isSessionBeneficiary,
+  normalizeSessionBeneficiaries,
+} from './beneficiaries'
+import { round2 } from './finance'
 import { displayName } from './members'
 
 export interface ScheduleMonthLine {
@@ -81,12 +86,12 @@ export function computePotSchedule(
   member: Member,
   asOfMonth = potSession.month,
 ): PotSchedule | null {
-  if (!potSession.beneficiaryId || potSession.beneficiaryId !== member.id) {
+  if (!isSessionBeneficiary(potSession, member.id)) {
     return null
   }
 
   const year = potSession.year
-  const potAmount = round2(sessionTotals(potSession).cotisation)
+  const potAmount = round2(beneficiaryAmount(potSession, member.id))
   const previousCotisations = cotisationsBefore(sessions, potSession, member.id)
   const initialRemaining = round2(Math.max(0, potAmount - previousCotisations))
 
@@ -160,11 +165,12 @@ export function computeYearPotSchedules(
   const schedules: PotSchedule[] = []
 
   for (const session of yearSessions) {
-    if (!session.beneficiaryId) continue
-    const member = memberMap.get(session.beneficiaryId)
-    if (!member) continue
-    const schedule = computePotSchedule(session, sessions, member, asOfMonth)
-    if (schedule) schedules.push(schedule)
+    for (const share of normalizeSessionBeneficiaries(session)) {
+      const member = memberMap.get(share.memberId)
+      if (!member) continue
+      const schedule = computePotSchedule(session, sessions, member, asOfMonth)
+      if (schedule) schedules.push(schedule)
+    }
   }
 
   return schedules

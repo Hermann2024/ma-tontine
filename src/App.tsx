@@ -1,18 +1,26 @@
 import { useState } from 'react'
 import { AidFundPanel } from './components/AidFundPanel'
 import { ContributionTable } from './components/ContributionTable'
+import { IntegrityPanel } from './components/IntegrityPanel'
 import { LoanPanel } from './components/LoanPanel'
 import { MemberModal } from './components/MemberModal'
 import { MemberProfileModal } from './components/MemberProfileModal'
 import { MonthPicker } from './components/MonthPicker'
 import { PotSchedulePanel } from './components/PotSchedulePanel'
+import { PotSharePanel } from './components/PotSharePanel'
+import { PreviousMonthPanel } from './components/PreviousMonthPanel'
+import { SessionBureauPanel } from './components/SessionBureauPanel'
 import { YearEndPanel } from './components/YearEndPanel'
 import { useTontine } from './hooks/useTontine'
 import { applyDeuil, applyNaissance } from './lib/aidFund'
 import { displayName } from './lib/members'
+import {
+  computePotShareSummary,
+  potTotalFromCotisations,
+} from './lib/beneficiaries'
 import { formatMoney, sessionTotals } from './lib/finance'
 import { downloadSessionReport } from './lib/sessionReport'
-import { MONTHS_FR, type Member } from './types'
+import { emptySessionBureau, MONTHS_FR, type Member } from './types'
 
 type ModalState =
   | { type: 'none' }
@@ -40,7 +48,12 @@ export default function App() {
   }
 
   const totals = sessionTotals(session)
+  const potShare = computePotShareSummary(
+    session,
+    potTotalFromCotisations(session),
+  )
   const activeLoans = loans.filter((l) => l.status === 'actif')
+  const readOnly = Boolean(session.closed)
 
   return (
     <div className="app-shell">
@@ -66,11 +79,23 @@ export default function App() {
           </span>
           <span className="pill">{state.members.length} membres</span>
           <span className="pill">{activeLoans.length} emprunt(s) actif(s)</span>
+          <span className="pill">
+            {session.closed ? 'Séance clôturée' : 'Séance ouverte'}
+          </span>
           <span className="pill">{saveError ? 'Stockage hors ligne' : 'Données Docker'}</span>
         </div>
       </header>
 
       <div className="layout">
+        {readOnly && (
+          <div className="session-closed-banner session-closed-banner-top">
+            <div>
+              <strong>Séance clôturée</strong>
+              <span> — consultation seule (chiffres figés)</span>
+            </div>
+          </div>
+        )}
+
         <section className="panel">
           <div className="panel-head">
             <div>
@@ -90,8 +115,12 @@ export default function App() {
           />
           <div className="stats" style={{ marginTop: '1rem' }}>
             <div className="stat">
-              <label>Pot (cotisations)</label>
-              <strong>{formatMoney(totals.cotisation)}</strong>
+              <label>Pot (Σ cotisations)</label>
+              <strong>{formatMoney(potShare.potTotal)}</strong>
+            </div>
+            <div className="stat">
+              <label>Dons postulants</label>
+              <strong>{formatMoney(potShare.allocated)}</strong>
             </div>
             <div className="stat">
               <label>Fond de caisse</label>
@@ -102,8 +131,12 @@ export default function App() {
               <strong>{formatMoney(totals.emprunt)}</strong>
             </div>
             <div className="stat">
-              <label>Remboursements</label>
+              <label>Remb. capital</label>
               <strong>{formatMoney(totals.remboursement)}</strong>
+            </div>
+            <div className="stat">
+              <label>Remb. intérêts</label>
+              <strong>{formatMoney(totals.remboursementInteret)}</strong>
             </div>
             <div className="stat">
               <label>Repas</label>
@@ -113,30 +146,81 @@ export default function App() {
               <label>Projet</label>
               <strong>{formatMoney(totals.projet)}</strong>
             </div>
+            <div className="stat">
+              <label>Retour en caisse</label>
+              <strong>{formatMoney(potShare.retourEnCaisse)}</strong>
+            </div>
           </div>
         </section>
+
+        <IntegrityPanel
+          state={state}
+          session={session}
+          onClose={(closedByRole) =>
+            dispatch({ type: 'CLOSE_SESSION', closedByRole })
+          }
+          onReopen={() => dispatch({ type: 'REOPEN_SESSION' })}
+        />
+
+        <PreviousMonthPanel
+          current={session}
+          sessions={state.sessions}
+          members={state.members}
+          loans={loans}
+          aidEvents={state.aidEvents}
+        />
+
+        <SessionBureauPanel
+          members={state.members}
+          bureau={session.bureau ?? emptySessionBureau()}
+          readOnly={readOnly}
+          onChange={(field, memberId) =>
+            dispatch({ type: 'SET_SESSION_BUREAU', field, memberId })
+          }
+        />
+
+        <PotSharePanel
+          members={state.members}
+          session={session}
+          readOnly={readOnly}
+          onToggleBeneficiary={(memberId) =>
+            dispatch({ type: 'TOGGLE_BENEFICIARY', memberId })
+          }
+          onSetBeneficiaryAmount={(memberId, amount) =>
+            dispatch({ type: 'SET_BENEFICIARY_AMOUNT', memberId, amount })
+          }
+          onSetAllAmounts={(amounts) =>
+            dispatch({ type: 'SET_ALL_BENEFICIARY_AMOUNTS', amounts })
+          }
+        />
 
         <section className="panel">
           <div className="panel-head">
             <div>
               <h2>Tableau des membres</h2>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setModal({ type: 'add-member' })}
-            >
-              + Ajouter un membre
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setModal({ type: 'add-member' })}
+              >
+                + Ajouter un membre
+              </button>
+            )}
           </div>
           <ContributionTable
             members={state.members}
             session={session}
+            readOnly={readOnly}
             onUpdateEntry={(memberId, field, value) =>
               dispatch({ type: 'UPDATE_ENTRY', memberId, field, value })
             }
-            onSetBeneficiary={(memberId) =>
-              dispatch({ type: 'SET_BENEFICIARY', memberId })
+            onToggleBeneficiary={(memberId) =>
+              dispatch({ type: 'TOGGLE_BENEFICIARY', memberId })
+            }
+            onSetBeneficiaryAmount={(memberId, amount) =>
+              dispatch({ type: 'SET_BENEFICIARY_AMOUNT', memberId, amount })
             }
             onEditMember={(member) => setModal({ type: 'profile', member })}
             onOpenProfile={(member) => setModal({ type: 'profile', member })}
@@ -156,6 +240,7 @@ export default function App() {
           <LoanPanel
             loans={loans}
             members={state.members}
+            readOnly={readOnly}
             onDelete={(loanId) => {
               if (confirm('Annuler cet emprunt (sans remboursement) ?')) {
                 dispatch({ type: 'DELETE_LOAN', loanId })
@@ -174,6 +259,7 @@ export default function App() {
               <textarea
                 id="cr"
                 value={session.compteRendu}
+                disabled={readOnly}
                 onChange={(e) =>
                   dispatch({ type: 'SET_COMPTE_RENDU', text: e.target.value })
                 }
@@ -193,6 +279,7 @@ export default function App() {
           members={state.members}
           aidFundBalances={state.aidFundBalances}
           aidEvents={state.aidEvents}
+          readOnly={readOnly}
           onRecordDeuil={(beneficiaryId, reason, date) => {
             const check = applyDeuil(state, beneficiaryId, reason, date)
             if ('error' in check) return check.error
