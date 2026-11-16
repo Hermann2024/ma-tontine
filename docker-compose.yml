@@ -5,11 +5,9 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - tontine-data:/data
+      # Données sur le PC / OneDrive (historique de versions inclus)
+      - ./data:/data
     environment:
       DATA_DIR: /data
       PORT: 3000
     restart: unless-stopped
-
-volumes:
-  tontine-data:

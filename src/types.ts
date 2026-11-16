@@ -29,6 +29,8 @@ export interface MemberEntry {
   repas: number
   projet: number
   fondDeCaisse: number
+  /** Épargne personnelle (base des intérêts de fin d'année) */
+  epargne: number
   /** Montant emprunté lors de cette réunion */
   emprunt: number
   /** Remboursement du capital (sans intérêts) */
@@ -39,8 +41,11 @@ export interface MemberEntry {
 
 export interface YearEndLine {
   memberId: string
+  /** Somme des épargnes sur l'année */
   epargneVersee: number
+  /** Part des intérêts d'emprunts (5 % / 2 mois) au prorata de l'épargne */
   interetEngendre: number
+  /** Épargne + intérêts — versé au membre en fin d'année */
   total: number
 }
 
@@ -94,6 +99,16 @@ export interface MonthSession {
   closedAt?: string
   /** Ex. Président du jour */
   closedByRole?: string
+  /**
+   * Montant du pot non pris, crédité au solde « retour en caisse »
+   * au moment de la clôture (sert les mois suivants).
+   */
+  retourEnCaisseCredited?: number
+  /**
+   * Prélèvement sur le solde retour en caisse pour alimenter le pot
+   * de cette séance.
+   */
+  retourEnCaisseUsed?: number
 }
 
 /** Nombre max de postulants au pot par réunion */
@@ -129,9 +144,12 @@ export interface Loan {
   status: LoanStatus
   payments: LoanPayment[]
   repaidAt?: string
-  /** Intérêt dû pour la période en cours (5 % du capital en début de période) */
+  /**
+   * Intérêts cumulés générés : 5 % du capital restant à chaque période
+   * de 2 mois depuis la date d'emprunt (tant que le capital n'est pas soldé).
+   */
   currentPeriodInterest: number
-  /** Intérêt déjà versé sur la période en cours */
+  /** Total des intérêts déjà versés */
   currentPeriodInterestPaid: number
 }
 
@@ -170,6 +188,11 @@ export interface AppState {
   /** Solde actuel du fond d'aide par membre (cible = 200 €) */
   aidFundBalances: Record<string, number>
   aidEvents: AidEvent[]
+  /**
+   * Solde du retour en caisse (reliquats de pot cumulés),
+   * disponible pour les mois suivants.
+   */
+  retourEnCaisseBalance: number
   currentSessionId: string | null
 }
 

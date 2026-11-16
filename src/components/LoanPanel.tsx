@@ -1,9 +1,9 @@
 import {
   formatDateFr,
   formatMoney,
-  interestCollected,
   interestRemainingOnPeriod,
   isOverdue,
+  outstandingLoans,
   totalDue,
 } from '../lib/finance'
 import { displayName } from '../lib/members'
@@ -27,8 +27,8 @@ export function LoanPanel({
     return m ? displayName(m) : 'Membre inconnu'
   }
 
-  const active = loans.filter((l) => l.status === 'actif')
-  const repaid = loans.filter((l) => l.status === 'rembourse')
+  // Soldés (capital + intérêts à 0) exclus du suivi affiché
+  const active = outstandingLoans(loans)
 
   return (
     <section className="panel">
@@ -38,8 +38,8 @@ export function LoanPanel({
         </div>
       </div>
 
-      {loans.length === 0 ? (
-        <div className="empty">Aucun emprunt</div>
+      {active.length === 0 ? (
+        <div className="empty">Aucun emprunt en cours</div>
       ) : (
         <div className="loan-list">
           {active.map((loan) => (
@@ -48,6 +48,8 @@ export function LoanPanel({
                 <strong>{nameOf(loan.memberId)}</strong>
                 {isOverdue(loan) ? (
                   <span className="badge badge-danger">En retard</span>
+                ) : loan.remainingPrincipal <= 0.009 ? (
+                  <span className="badge badge-warn">Intérêts dus</span>
                 ) : (
                   <span className="badge badge-warn">Actif</span>
                 )}
@@ -61,20 +63,27 @@ export function LoanPanel({
                   <strong>{formatMoney(loan.remainingPrincipal)}</strong>
                 </div>
                 <div>
-                  Intérêt période (5 %) :{' '}
+                  Intérêts cumulés (5&nbsp;% / 2&nbsp;mois calendaires) :{' '}
                   <strong>
                     {formatMoney(loan.currentPeriodInterest ?? 0)}
                   </strong>
                 </div>
                 <div>
-                  Intérêt encore dû :{' '}
+                  Intérêts encore dus :{' '}
                   <strong>{formatMoney(interestRemainingOnPeriod(loan))}</strong>
                 </div>
                 <div>
                   Total encore dû : <strong>{formatMoney(totalDue(loan))}</strong>
                 </div>
+                {loan.remainingPrincipal > 0.009 && (
+                  <div>
+                    Prochaine échéance 2&nbsp;mois :{' '}
+                    <strong>{formatDateFr(loan.dueDate)}</strong>
+                  </div>
+                )}
                 <div>
-                  Échéance : <strong>{formatDateFr(loan.dueDate)}</strong>
+                  Emprunté le :{' '}
+                  <strong>{formatDateFr(loan.borrowDate)}</strong>
                 </div>
                 <div>
                   Capital remboursé :{' '}
@@ -106,35 +115,6 @@ export function LoanPanel({
               )}
             </article>
           ))}
-
-          {repaid.length > 0 && (
-            <>
-              <h3 style={{ marginTop: '0.5rem', fontSize: '1.05rem' }}>Remboursés</h3>
-              {repaid.map((loan) => (
-                <article key={loan.id} className="loan-card">
-                  <header>
-                    <strong>{nameOf(loan.memberId)}</strong>
-                    <span className="badge badge-ok">Soldé</span>
-                  </header>
-                  <div className="meta">
-                    <div>
-                      Capital : <strong>{formatMoney(loan.originalAmount)}</strong>
-                    </div>
-                    <div>
-                      Intérêts encaissés :{' '}
-                      <strong>{formatMoney(interestCollected(loan))}</strong>
-                    </div>
-                    <div>
-                      Soldé le :{' '}
-                      <strong>
-                        {loan.repaidAt ? formatDateFr(loan.repaidAt) : '—'}
-                      </strong>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </>
-          )}
         </div>
       )}
     </section>

@@ -69,7 +69,10 @@ export function buildPreviousMonthRecap(
   aidEvents: AidEvent[],
 ): PreviousMonthRecap {
   const totals = sessionTotals(previous)
-  const share = computePotShareSummary(previous, totals.cotisation)
+  const share = computePotShareSummary(
+    previous,
+    round2(totals.cotisation + (previous.retourEnCaisseUsed || 0)),
+  )
   const bureau = previous.bureau ?? emptySessionBureau()
   const dateIso = `${previous.year}-${String(previous.month).padStart(2, '0')}-${String(previous.day).padStart(2, '0')}`
 
@@ -116,7 +119,12 @@ export function buildPreviousMonthRecap(
 }
 
 export function potRetourEnCaisse(session: MonthSession): number {
-  const share = computePotShareSummary(session)
+  const share = computePotShareSummary(
+    session,
+    round2(
+      sessionTotals(session).cotisation + (session.retourEnCaisseUsed || 0),
+    ),
+  )
   return share.overAllocated ? 0 : Math.max(0, share.remaining)
 }
 

@@ -2,7 +2,8 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import {
   formatMoney,
-  interestOnRemaining,
+  interestRemainingOnPeriod,
+  outstandingLoans,
   sessionTotals,
   totalDue,
 } from './finance'
@@ -11,8 +12,8 @@ import {
   formatBeneficiariesLabel,
   isSessionBeneficiary,
   normalizeSessionBeneficiaries,
-  potTotalFromCotisations,
 } from './beneficiaries'
+import { potTotalWithRetour } from './retourEnCaisse'
 import { displayName } from './members'
 import { computeYearPotSchedules } from './potSchedule'
 import { MONTHS_FR, type Loan, type Member, type MonthSession } from '../types'
@@ -37,10 +38,7 @@ export function downloadSessionReport(params: {
   const memberMap = new Map(members.map((m) => [m.id, m]))
   const totals = sessionTotals(session)
   const benefShares = normalizeSessionBeneficiaries(session)
-  const potShare = computePotShareSummary(
-    session,
-    potTotalFromCotisations(session),
-  )
+  const potShare = computePotShareSummary(session, potTotalWithRetour(session))
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const pageWidth = doc.internal.pageSize.getWidth()
@@ -86,7 +84,7 @@ export function downloadSessionReport(params: {
   y += 6
   doc.setFont('helvetica', 'normal')
   doc.text(
-    `Cotisations : ${money(totals.cotisation)}  |  Pris : ${money(potShare.allocated)}  |  Retour en caisse : ${money(potShare.retourEnCaisse)}  |  Fond de caisse : ${money(totals.fondDeCaisse)}`,
+    `Cotisations : ${money(totals.cotisation)}  |  Pris : ${money(potShare.allocated)}  |  Retour en caisse : ${money(potShare.retourEnCaisse)}  |  Fond de caisse : ${money(totals.fondDeCaisse)}  |  Epargne : ${money(totals.epargne)}`,
     14,
     y,
   )
@@ -109,6 +107,7 @@ export function downloadSessionReport(params: {
       money(entry.repas),
       money(entry.projet),
       money(entry.fondDeCaisse),
+      money(entry.epargne || 0),
       money(entry.emprunt),
       money(entry.remboursement || 0),
       money(entry.remboursementInteret || 0),
@@ -122,6 +121,7 @@ export function downloadSessionReport(params: {
     money(totals.repas),
     money(totals.projet),
     money(totals.fondDeCaisse),
+    money(totals.epargne),
     money(totals.emprunt),
     money(totals.remboursement),
     money(totals.remboursementInteret),
@@ -137,6 +137,7 @@ export function downloadSessionReport(params: {
         'Repas',
         'Projet',
         'Fond de caisse',
+        'Epargne',
         'Emprunt',
         'Remb. capital',
         'Remb. interet',
@@ -167,7 +168,7 @@ export function downloadSessionReport(params: {
   let cursorY = (doc as DocWithTable).lastAutoTable?.finalY ?? y
   cursorY += 10
 
-  const activeLoans = loans.filter((l) => l.status === 'actif')
+  const activeLoans = outstandingLoans(loans)
   if (activeLoans.length > 0) {
     if (cursorY > 170) {
       doc.addPage()
@@ -196,7 +197,7 @@ export function downloadSessionReport(params: {
           m ? displayName(m) : '—',
           money(loan.originalAmount),
           money(loan.remainingPrincipal),
-          money(interestOnRemaining(loan)),
+          money(interestRemainingOnPeriod(loan)),
           money(totalDue(loan)),
           loan.dueDate,
         ]

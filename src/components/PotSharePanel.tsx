@@ -2,32 +2,45 @@ import { useEffect, useState } from 'react'
 import {
   computePotShareSummary,
   normalizeSessionBeneficiaries,
-  potTotalFromCotisations,
 } from '../lib/beneficiaries'
 import { formatMoney, round2 } from '../lib/finance'
 import { displayName } from '../lib/members'
+import {
+  availableRetourToUse,
+  computeRetourCoverPlan,
+  potTotalWithRetour,
+} from '../lib/retourEnCaisse'
 import { MAX_POT_BENEFICIARIES, type Member, type MonthSession } from '../types'
 
 interface Props {
   members: Member[]
   session: MonthSession
+  sessions: MonthSession[]
   onToggleBeneficiary: (memberId: string) => void
   onSetBeneficiaryAmount: (memberId: string, amount: number) => void
   onSetAllAmounts: (amounts: Record<string, number>) => void
+  onCoverWithRetour: (amount: number) => void
   readOnly?: boolean
 }
 
 export function PotSharePanel({
   members,
   session,
+  sessions,
   onToggleBeneficiary,
   onSetBeneficiaryAmount,
   onSetAllAmounts,
+  onCoverWithRetour,
   readOnly = false,
 }: Props) {
-  const potTotal = potTotalFromCotisations(session)
+  const potTotal = potTotalWithRetour(session)
   const shares = normalizeSessionBeneficiaries(session)
   const summary = computePotShareSummary(session, potTotal)
+  const fromRetour = session.retourEnCaisseUsed || 0
+  const retourDispo = availableRetourToUse(sessions, session)
+  const coverPlan = computeRetourCoverPlan(sessions, session)
+  const deficit = coverPlan.deficit
+  const canCover = coverPlan.coverAmount > 0.009
   const memberMap = new Map(members.map((m) => [m.id, m]))
   const selected = new Set(shares.map((s) => s.memberId))
   const canAdd = shares.length < MAX_POT_BENEFICIARIES
@@ -101,7 +114,12 @@ export function PotSharePanel({
 
       <div className="pot-share-summary">
         <div className="pot-share-stat">
-          <span>Pot = Σ cotisations</span>
+          <span>
+            Pot
+            {fromRetour > 0
+              ? ' = cotisations + retour en caisse'
+              : ' = Σ cotisations'}
+          </span>
           <strong>{formatMoney(summary.potTotal)}</strong>
         </div>
         <div className="pot-share-stat">
@@ -149,12 +167,46 @@ export function PotSharePanel({
       {summary.retourEnCaisse > 0 && !summary.overAllocated && (
         <p className="pot-share-hint">
           Les postulants n&apos;ont pas pris tout le pot :{' '}
-          <strong>{formatMoney(summary.retourEnCaisse)}</strong> iront en retour
-          en caisse et seront rappelés dans « Infos mois dernier ».
+          <strong>{formatMoney(summary.retourEnCaisse)}</strong> iront au{' '}
+          <strong>retour en caisse</strong> à la clôture, pour les mois suivants.
+        </p>
+      )}
+
+      {summary.overAllocated && (
+        <p className="pot-share-hint" style={{ color: 'var(--coral)' }}>
+          Pot insuffisant de <strong>{formatMoney(deficit)}</strong> par rapport
+          aux souhaits des postulants.
+          {fromRetour > 0.009 && (
+            <>
+              {' '}
+              Retour déjà prélevé : <strong>{formatMoney(fromRetour)}</strong>.
+            </>
+          )}
+          {canCover
+            ? ` Solde retour disponible : ${formatMoney(coverPlan.available)} — couverture possible.`
+            : retourDispo > 0
+              ? ` Solde retour insuffisant (${formatMoney(retourDispo)} ; manque encore ${formatMoney(coverPlan.uncovered)}).`
+              : ' Aucun retour en caisse disponible (reliquats des mois précédents).'}
+        </p>
+      )}
+
+      {fromRetour > 0.009 && !summary.overAllocated && (
+        <p className="pot-share-hint">
+          Pot complété avec <strong>{formatMoney(fromRetour)}</strong> issus du
+          retour en caisse des mois précédents.
         </p>
       )}
 
       <div className="pot-share-actions">
+        {canCover && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onCoverWithRetour(coverPlan.newUsed)}
+          >
+            Couvrir avec retour en caisse ({formatMoney(coverPlan.coverAmount)})
+          </button>
+        )}
         <div className="field">
           <label htmlFor="add-postulant">Ajouter un postulant</label>
           <select

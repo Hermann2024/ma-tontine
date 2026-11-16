@@ -5,11 +5,16 @@ import {
 import {
   computePotShareSummary,
   normalizeSessionBeneficiaries,
-  potTotalFromCotisations,
 } from './beneficiaries'
+import {
+  computeRetourCoverPlan,
+  computeRetourEnCaisseBalance,
+  potTotalWithRetour,
+} from './retourEnCaisse'
 import {
   interestRemainingOnPeriod,
   normalizeLoan,
+  outstandingLoans,
   round2,
   sessionTotals,
 } from './finance'
@@ -27,7 +32,11 @@ export interface IntegrityCheck {
 
 export interface CashPosition {
   fondDeCaisse: number
+  epargne: number
+  /** Reliquat du pot de la séance courante */
   retourEnCaisse: number
+  /** Solde cumulé disponible pour les mois suivants */
+  retourEnCaisseSolde: number
   capitalDu: number
   interetsPeriodeDus: number
 }
@@ -38,34 +47,40 @@ export function runIntegrityChecks(
 ): IntegrityCheck[] {
   const checks: IntegrityCheck[] = []
   const totals = sessionTotals(session)
-  const potTotal = potTotalFromCotisations(session)
+  const potTotal = potTotalWithRetour(session)
   const share = computePotShareSummary(session, potTotal)
-  const sumCotisations = round2(
-    session.entries.reduce((s, e) => s + (e.cotisation || 0), 0),
+  const expectedPot = round2(
+    totals.cotisation + (session.retourEnCaisseUsed || 0),
   )
 
-  // Pot = Σ cotisations
-  const potDelta = round2(Math.abs(potTotal - sumCotisations))
+  // Pot = cotisations + prélèvement retour en caisse
+  const potDelta = round2(Math.abs(potTotal - expectedPot))
   checks.push({
     id: 'pot-equals-cotisations',
-    label: 'Pot = somme des cotisations',
-    level: potDelta < 0.02 ? 'ok' : 'error',
+    label: 'Pot = cotisations + retour prélevé',
+    level: potDelta < 0.02 ? 'ok' : 'warn',
     detail:
       potDelta < 0.02
         ? `Pot cohérent : ${potTotal.toFixed(2)} €`
-        : `Écart ${potDelta.toFixed(2)} € entre pot et cotisations`,
-    blocking: true,
+        : `Écart ${potDelta.toFixed(2)} € sur le pot`,
+    blocking: false,
   })
 
-  // Σ souhaits ≤ pot
+  // Σ souhaits ≤ pot (sinon couvrir via retour en caisse des mois précédents)
+  const coverPlan = computeRetourCoverPlan(state.sessions, session)
   checks.push({
     id: 'wishes-within-pot',
-    label: 'Souhaits ≤ pot',
-    level: share.overAllocated ? 'error' : 'ok',
+    label: 'Souhaits ≤ pot (+ retour en caisse)',
+    level: share.overAllocated ? 'warn' : 'ok',
     detail: share.overAllocated
-      ? `Dépassement de ${Math.abs(share.remaining).toFixed(2)} €`
-      : `Dons ${share.allocated.toFixed(2)} € / pot ${share.potTotal.toFixed(2)} €`,
-    blocking: true,
+      ? coverPlan.fullyCoverable
+        ? `Dépassement de ${coverPlan.deficit.toFixed(2)} € — couvrable par le retour en caisse`
+        : `Dépassement de ${coverPlan.deficit.toFixed(2)} € — retour dispo ${coverPlan.available.toFixed(2)} € (manque ${coverPlan.uncovered.toFixed(2)} €)`
+      : `Dons ${share.allocated.toFixed(2)} € / pot ${share.potTotal.toFixed(2)} €` +
+        ((session.retourEnCaisseUsed || 0) > 0.009
+          ? ` (dont retour ${Number(session.retourEnCaisseUsed).toFixed(2)} €)`
+          : ''),
+    blocking: false,
   })
 
   // Au moins une cotisation
@@ -73,11 +88,11 @@ export function runIntegrityChecks(
   checks.push({
     id: 'has-cotisation',
     label: 'Au moins une cotisation saisie',
-    level: hasCotisation ? 'ok' : 'error',
+    level: hasCotisation ? 'ok' : 'warn',
     detail: hasCotisation
       ? `Total cotisations ${totals.cotisation.toFixed(2)} €`
-      : 'Aucune cotisation : impossible de clôturer',
-    blocking: true,
+      : 'Aucune cotisation saisie pour cette séance',
+    blocking: false,
   })
 
   // Bureau président + trésorier
@@ -103,9 +118,9 @@ export function runIntegrityChecks(
     checks.push({
       id: 'aid-negative',
       label: 'Fond d’aide : soldes ≥ 0',
-      level: 'error',
+      level: 'warn',
       detail: `${negative.length} membre(s) en solde négatif`,
-      blocking: true,
+      blocking: false,
     })
   } else {
     checks.push({
@@ -137,12 +152,12 @@ export function runIntegrityChecks(
   checks.push({
     id: 'loans-coherent',
     label: 'Emprunts : capital cohérent',
-    level: loanIncoherent > 0 ? 'error' : 'ok',
+    level: loanIncoherent > 0 ? 'warn' : 'ok',
     detail:
       loanIncoherent > 0
         ? `${loanIncoherent} emprunt(s) incohérent(s)`
         : 'Tous les emprunts sont cohérents',
-    blocking: true,
+    blocking: false,
   })
 
   // Postulants avec souhait 0 alors que pot > 0 (info)
@@ -164,8 +179,9 @@ export function runIntegrityChecks(
   return checks
 }
 
-export function canCloseSession(checks: IntegrityCheck[]): boolean {
-  return !checks.some((c) => c.blocking && c.level === 'error')
+/** La clôture est toujours autorisée — les contrôles sont informatifs. */
+export function canCloseSession(_checks: IntegrityCheck[]): boolean {
+  return true
 }
 
 export function computeCashPosition(
@@ -173,8 +189,8 @@ export function computeCashPosition(
   session: MonthSession,
 ): CashPosition {
   const totals = sessionTotals(session)
-  const share = computePotShareSummary(session)
-  const actifs = state.loans.filter((l) => l.status === 'actif')
+  const share = computePotShareSummary(session, potTotalWithRetour(session))
+  const actifs = outstandingLoans(state.loans)
   const capitalDu = round2(
     actifs.reduce((s, l) => s + l.remainingPrincipal, 0),
   )
@@ -183,7 +199,9 @@ export function computeCashPosition(
   )
   return {
     fondDeCaisse: round2(totals.fondDeCaisse),
+    epargne: round2(totals.epargne),
     retourEnCaisse: share.retourEnCaisse,
+    retourEnCaisseSolde: computeRetourEnCaisseBalance(state.sessions),
     capitalDu,
     interetsPeriodeDus,
   }

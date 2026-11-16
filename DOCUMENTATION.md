@@ -16,6 +16,8 @@ Elle sert à tenir la réunion mensuelle : cotisations, pot, emprunts, fond d’
 
 Tout l’état de l’association (membres, séances, emprunts, fond d’aide, bilans) est sauvegardé automatiquement côté serveur.
 
+**Anti-écrasement :** chaque écriture crée une copie dans `/data/backups/`. Une sauvegarde trop « vide » par rapport aux données déjà présentes est **refusée**. Boutons **Exporter / Importer sauvegarde** dans l’en-tête pour garder une copie JSON sur ton PC.
+
 ---
 
 ## 2. Concepts métier
@@ -47,7 +49,7 @@ On change de réunion via le sélecteur de date. Si la date n’existe pas encor
 - Les souhaits sont des dons **prélevés sur le pot**, pas un montant en plus.
 - Maximum **6 postulants** par séance.
 - Si la somme des souhaits &lt; pot → le reste = **retour en caisse**.
-- Si la somme des souhaits &gt; pot → erreur (trop attribué), bloquant pour la clôture.
+- Si la somme des souhaits &gt; pot → alerte (trop attribué), sans bloquer la clôture.
 
 ### 2.4 Colonnes du tableau mensuel
 
@@ -59,6 +61,7 @@ On change de réunion via le sélecteur de date. Si la date n’existe pas encor
 | Projet | Cotisation projet |
 | Souhait pot | Montant souhaité par le postulant (sur le pot) |
 | Fond de caisse | Versement en caisse |
+| Épargne | Épargne personnelle (base du bilan de fin d’année) |
 | Emprunt | Capital emprunté ce jour-là |
 | Remboursement | Remboursement du **capital** |
 | Remb. intérêt | Paiement des **intérêts** (séparé du capital) |
@@ -89,22 +92,22 @@ Affiche la date de séance, le nombre de membres, les emprunts actifs, l’état
 
 ### 4.2 Réunion du mois
 
-Sélecteur de date + indicateurs : pot, dons postulants, fond de caisse, emprunts, remboursements, repas, projet, retour en caisse.
+Sélecteur de date + indicateurs : pot, dons postulants, fond de caisse, épargne, emprunts, remboursements, repas, projet, retour en caisse.
 
 ### 4.3 Contrôles & clôture (`IntegrityPanel`)
 
-Contrôles automatiques avant clôture :
+Contrôles automatiques (informatifs — **aucun ne bloque** la clôture) :
 
-| Contrôle | Bloquant ? |
-|----------|------------|
-| Pot = somme des cotisations | Oui |
-| Souhaits ≤ pot | Oui |
-| Au moins une cotisation | Oui |
-| Emprunts cohérents (capital) | Oui |
-| Fond d’aide sans solde négatif | Oui |
-| Président + trésorier désignés | Non (alerte) |
-| Fond d’aide à recompléter | Non (alerte) |
-| Postulants sans souhait | Non (alerte) |
+| Contrôle | Affichage |
+|----------|-----------|
+| Pot = somme des cotisations | Alerte si écart |
+| Souhaits ≤ pot | Alerte si dépassement |
+| Au moins une cotisation | Alerte si vide |
+| Emprunts cohérents (capital) | Alerte si incohérent |
+| Fond d’aide sans solde négatif | Alerte si négatif |
+| Président + trésorier désignés | Alerte si manquant |
+| Fond d’aide à recompléter | Alerte |
+| Postulants sans souhait | Alerte |
 
 Affiche aussi la **position de caisse** (fond de caisse, retour en caisse, capital dû, intérêts de période dus) et les **alertes métier** (retards d’emprunt, fonds à recompléter, etc.).
 
@@ -143,15 +146,18 @@ Soldes par membre, deuil, naissance, recomplétion, historique des événements.
 
 ### 4.12 Fin d’année
 
-Bilan annuel : épargne versée, répartition des intérêts d’emprunts, totaux, marquage « versé », revue par membre.
+Bilan annuel par membre : cotisations, emprunts, remboursements, pots reçus, **cotisation restante**, **capital + intérêts dus**, **total à ramener en décembre**, épargne + intérêts. Bouton **Télécharger** (PDF) par membre.
 
 ### 4.13 Rapport PDF
 
-Export d’un compte rendu de séance (totaux, pot, bureau, etc.).
+- Compte rendu de **séance** (totaux, pot, bureau, etc.).
+- **Bilan membre** (PDF) depuis le panneau fin d’année.
 
 ---
 
 ## 5. Emprunts (détail)
+
+Les intérêts sont **calendaires au mois** (le jour n’importe pas) : à partir du **mois** d’emprunt, **tous les 2 mois**, tant qu’il reste du capital, on ajoute **5 %** du capital restant. Ex. emprunt en juillet → intérêts en juillet, septembre, novembre… Les intérêts **se cumulent** si aucun remboursement d’intérêt n’est fait. Le capital et les intérêts se remboursent dans deux colonnes séparées.
 
 | Paramètre | Valeur |
 |-----------|--------|
@@ -161,11 +167,11 @@ Export d’un compte rendu de séance (totaux, pot, bureau, etc.).
 
 **Fonctionnement :**
 
-1. Saisie d’un montant en **Emprunt** → création (ou mise à jour) d’un prêt actif.
-2. **Remboursement** → réduit uniquement le capital.
-3. **Remb. intérêt** → paie les intérêts de la période en cours.
-4. Quand les intérêts de la période sont **soldés** et qu’il reste du capital → le prêt est **prolongé de 2 mois** et une nouvelle période d’intérêts (5 % du capital restant) s’ouvre.
-5. Le prêt passe à **remboursé** quand capital et intérêts dus sont à zéro.
+1. Saisie d’un montant en **Emprunt** → création d’un prêt + **premier** intérêt 5 %.
+2. **Tous les 2 mois** depuis la date d’emprunt, si du capital reste → **+5 %** d’intérêts cumulés (même sans remboursement).
+3. **Remboursement** → réduit uniquement le capital (les intérêts déjà générés restent dus).
+4. **Remb. intérêt** → paie les intérêts cumulés dus.
+5. Le prêt est **soldé** quand capital et intérêts dus sont à zéro : il est alors **exclu** du suivi, des alertes, des bilans et du PDF de séance.
 
 ---
 
@@ -185,40 +191,55 @@ Un deuil est refusé si un contributeur n’a pas assez sur son fond d’aide.
 ## 7. Retour en caisse
 
 ```
-retour en caisse = pot − somme des souhaits
+reliquat du mois = pot − somme des souhaits
 ```
 
 (uniquement si souhaits ≤ pot)
 
-Ce montant apparaît :
+À la **clôture**, ce reliquat est **crédité** au solde « retour en caisse ».  
+Ce solde reste disponible pour le **mois suivant** ou les mois d’après.
 
-- dans les stats de la séance ;
-- dans *Répartition du pot* ;
-- dans *Infos mois dernier* ;
-- dans les alertes métier de la séance suivante.
+- Si les souhaits des postulants **dépassent** les cotisations (ex. novembre Thierry + William), l’algo calcule le déficit et propose (ou applique au chargement) un **prélèvement** sur le retour en caisse des mois précédents :
+  `pot = cotisations + prélèvement retour en caisse`.
+- Bouton **Couvrir avec retour en caisse** dans *Répartition du pot*.
+- Panneau dédié : solde, reliquat du mois, prélèvement, historique.
 
 ---
 
-## 8. Fin d’année
+## 8. Échéancier postulant
+
+L’année compte **12 séances** (une par mois — pas de doublon). Un membre **peut** recevoir le pot **deux mois de suite** (ex. Valérie août + septembre).
+
+```
+dette = pot reçu − cotisations déjà versées (avant + jour du pot)
+```
+
+Cette dette est étalée sur les **mois restants après la séance courante jusqu’à décembre** (en novembre → 1 mois).  
+Chaque versement réel **réajuste** la mensualité : `reste ÷ mois restants`.  
+Plusieurs pots : cotisations en **cascade** (du plus ancien au plus récent), sans double comptage.
+
+## 9. Fin d’année
 
 Pour une année donnée :
 
-1. **Épargne versée** = somme des cotisations de chaque membre sur l’année.
-2. **Pool d’intérêts** = intérêts d’emprunts collectés sur l’année.
+1. **Épargne versée** = somme de la colonne **Épargne** de chaque membre sur l’année.
+2. **Pool d’intérêts** = intérêts d’emprunts collectés sur l’année (5 % du capital restant par période de **2 mois**).
 3. Les intérêts sont répartis **au prorata** de l’épargne de chacun.
-4. On peut marquer le bilan comme **versé**.
-5. La revue annuelle agrège aussi pots reçus, fond d’aide, deuils, naissances, échéanciers, etc.
+4. **Total** = épargne + intérêts — versé aux membres (épargnants) en fin d’année.
+5. **À ramener en décembre** par membre = cotisation restante (échéancier) + capital emprunts + intérêts dus — exportable en PDF.
+6. On peut marquer le bilan comme **versé**.
+7. Le panneau **Situation des membres** prépare décembre : séances ouvertes, trop-attribué, échéanciers, emprunts, retour en caisse, épargne.
 
 ---
 
-## 9. Clôture et réouverture
+## 10. Clôture et réouverture
 
-- **Clôturer** : possible seulement si aucun contrôle **bloquant** en erreur. La séance devient lecture seule (`closed`, `closedAt`, `closedByRole`).
+- **Clôturer** : toujours possible. Les contrôles restent affichés en alerte uniquement. La séance devient lecture seule (`closed`, `closedAt`, `closedByRole`).
 - **Rouvrir** : remet la séance en édition.
 
 ---
 
-## 10. Architecture technique
+## 11. Architecture technique
 
 ```
 ma-tontine/
@@ -256,7 +277,7 @@ ma-tontine/
 
 ---
 
-## 11. Lancement
+## 12. Lancement
 
 ### Docker (recommandé)
 
@@ -277,19 +298,20 @@ npm run dev          # Vite (port 5173, proxy /api → 3000)
 
 ---
 
-## 12. Bonnes pratiques d’usage
+## 13. Bonnes pratiques d’usage
 
 1. Saisir **toutes les cotisations** avant de finaliser les souhaits.
 2. Ne jamais confondre **cotisation** et **souhait pot**.
-3. Séparer clairement **remboursement capital** et **remboursement intérêt**.
-4. Vérifier le panneau de contrôles **avant** de clôturer.
-5. Consulter *Infos mois dernier* pour le retour en caisse à rappeler.
-6. Recompléter le fond d’aide après un deuil.
-7. Ne pas supprimer un membre sans confirmer (lignes et emprunts associés sont retirés).
+3. Saisir l’**épargne** (distincte du fond de caisse) : c’est elle qui sert au bilan de fin d’année.
+4. Séparer clairement **remboursement capital** et **remboursement intérêt**.
+5. Vérifier le panneau de contrôles **avant** de clôturer.
+6. Consulter *Infos mois dernier* pour le retour en caisse à rappeler.
+7. Recompléter le fond d’aide après un deuil.
+8. Ne pas supprimer un membre sans confirmer (lignes et emprunts associés sont retirés).
 
 ---
 
-## 13. Constantes métier (référence)
+## 14. Constantes métier (référence)
 
 | Constante | Valeur |
 |-----------|--------|

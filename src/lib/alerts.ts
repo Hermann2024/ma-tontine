@@ -6,6 +6,7 @@ import {
 } from './previousMonth'
 import {
   interestRemainingOnPeriod,
+  isLoanFullyRepaid,
   isOverdue,
   normalizeLoan,
 } from './finance'
@@ -27,9 +28,9 @@ export function buildMetierAlerts(
   const alerts: MetierAlert[] = []
   const members = state.members
 
-  // Emprunts en retard
+  // Emprunts en retard (soldés exclus)
   for (const loan of state.loans) {
-    if (loan.status !== 'actif') continue
+    if (isLoanFullyRepaid(loan)) continue
     const n = normalizeLoan(loan)
     if (!isOverdue(n)) continue
     const m = members.find((x) => x.id === n.memberId)

@@ -4,15 +4,27 @@ interface Props {
   day: number
   month: number
   year: number
+  /** La séance du mois affiché est déjà clôturée */
+  closed?: boolean
   onChange: (day: number, month: number, year: number) => void
   onOpenOrCreate: (day: number, month: number, year: number) => void
+  /** Rouvre la séance clôturée (édition à nouveau possible) */
+  onReopen?: () => void
 }
 
 function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate()
 }
 
-export function MonthPicker({ day, month, year, onChange, onOpenOrCreate }: Props) {
+export function MonthPicker({
+  day,
+  month,
+  year,
+  closed = false,
+  onChange,
+  onOpenOrCreate,
+  onReopen,
+}: Props) {
   const maxDay = daysInMonth(year, month)
   const safeDay = Math.min(day, maxDay)
   const years = Array.from({ length: 7 }, (_, i) => year - 2 + i)
@@ -69,13 +81,34 @@ export function MonthPicker({ day, month, year, onChange, onOpenOrCreate }: Prop
           ))}
         </select>
       </div>
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={() => onOpenOrCreate(safeDay, month, year)}
-      >
-        Nouvelle réunion
-      </button>
+      {closed ? (
+        <button
+          type="button"
+          className="btn btn-primary"
+          title="Rouvre la séance clôturée pour pouvoir la modifier"
+          onClick={() => {
+            if (
+              !confirm(
+                'Cette séance est clôturée. La rouvrir pour modifier les chiffres ?',
+              )
+            ) {
+              return
+            }
+            onReopen?.()
+          }}
+        >
+          Rouvrir la réunion
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-primary"
+          title="Ouvre la réunion de cette date, ou la crée si elle n’existe pas"
+          onClick={() => onOpenOrCreate(safeDay, month, year)}
+        >
+          Ouvrir la réunion
+        </button>
+      )}
     </div>
   )
 }

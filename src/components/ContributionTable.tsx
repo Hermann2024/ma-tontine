@@ -8,8 +8,8 @@ import {
   beneficiaryAmount,
   isSessionBeneficiary,
   normalizeSessionBeneficiaries,
-  potTotalFromCotisations,
 } from '../lib/beneficiaries'
+import { potTotalWithRetour } from '../lib/retourEnCaisse'
 import { formatMoney, sessionTotals } from '../lib/finance'
 import { displayName } from '../lib/members'
 
@@ -37,6 +37,7 @@ const BEFORE_SOUHAIT: { key: MoneyField; label: string }[] = [
 /** Colonnes après Souhait pot */
 const AFTER_SOUHAIT: { key: MoneyField; label: string }[] = [
   { key: 'fondDeCaisse', label: 'Fond de caisse' },
+  { key: 'epargne', label: 'Épargne' },
   { key: 'emprunt', label: 'Emprunt' },
   { key: 'remboursement', label: 'Remboursement' },
   { key: 'remboursementInteret', label: 'Remb. intérêt' },
@@ -85,7 +86,7 @@ export function ContributionTable({
   }
 
   const totals = sessionTotals(session)
-  const potTotal = potTotalFromCotisations(session)
+  const potTotal = potTotalWithRetour(session)
   const memberMap = new Map(members.map((m) => [m.id, m]))
   const beneficiaries = normalizeSessionBeneficiaries(session)
   const benefCount = beneficiaries.length
@@ -181,6 +182,11 @@ export function ContributionTable({
                     key={f.key}
                     value={entry[f.key] || 0}
                     disabled={readOnly}
+                    title={
+                      f.key === 'epargne'
+                        ? 'Épargne (intérêts 5 % / 2 mois versés en fin d’année)'
+                        : undefined
+                    }
                     onChange={(n) => onUpdateEntry(entry.memberId, f.key, n)}
                   />
                 ))}
@@ -227,6 +233,11 @@ export function ContributionTable({
             </td>
             <td>
               <strong>{formatMoney(totals.fondDeCaisse)}</strong>
+            </td>
+            <td>
+              <strong title="Base des intérêts de fin d’année">
+                {formatMoney(totals.epargne)}
+              </strong>
             </td>
             <td>
               <strong>{formatMoney(totals.emprunt)}</strong>

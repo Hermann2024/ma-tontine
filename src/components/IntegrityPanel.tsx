@@ -2,7 +2,6 @@ import { useMemo } from 'react'
 import { buildMetierAlerts } from '../lib/alerts'
 import { formatDateFr, formatMoney } from '../lib/finance'
 import {
-  canCloseSession,
   computeCashPosition,
   runIntegrityChecks,
   type IntegrityLevel,
@@ -26,7 +25,7 @@ function levelLabel(level: string): string {
   if (level === 'ok') return 'OK'
   if (level === 'warn') return 'Attention'
   if (level === 'info') return 'Info'
-  return 'Bloquant'
+  return 'À vérifier'
 }
 
 export function IntegrityPanel({ state, session, onClose, onReopen }: Props) {
@@ -42,7 +41,6 @@ export function IntegrityPanel({ state, session, onClose, onReopen }: Props) {
     () => computeCashPosition(state, session),
     [state, session],
   )
-  const closable = canCloseSession(checks)
   const bureau = session.bureau
 
   return (
@@ -92,9 +90,17 @@ export function IntegrityPanel({ state, session, onClose, onReopen }: Props) {
           <span>Fond de caisse</span>
           <strong>{formatMoney(cash.fondDeCaisse)}</strong>
         </div>
+        <div className="pot-share-stat">
+          <span>Épargne</span>
+          <strong>{formatMoney(cash.epargne)}</strong>
+        </div>
         <div className="pot-share-stat is-retour">
-          <span>Retour en caisse</span>
+          <span>Reliquat pot (ce mois)</span>
           <strong>{formatMoney(cash.retourEnCaisse)}</strong>
+        </div>
+        <div className="pot-share-stat is-retour">
+          <span>Solde retour en caisse</span>
+          <strong>{formatMoney(cash.retourEnCaisseSolde)}</strong>
         </div>
         <div className="pot-share-stat">
           <span>Capital dû (emprunts)</span>
@@ -141,14 +147,8 @@ export function IntegrityPanel({ state, session, onClose, onReopen }: Props) {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!closable}
-            title={
-              closable
-                ? 'Figer les chiffres de cette séance'
-                : 'Corrigez les contrôles bloquants avant de clôturer'
-            }
+            title="Figer les chiffres de cette séance"
             onClick={() => {
-              if (!closable) return
               const role = bureau?.presidentId
                 ? 'Président du jour'
                 : 'Bureau du jour'
@@ -163,11 +163,6 @@ export function IntegrityPanel({ state, session, onClose, onReopen }: Props) {
           >
             Clôturer la séance
           </button>
-          {!closable && (
-            <span className="integrity-blocked-hint">
-              Des contrôles bloquants empêchent la clôture.
-            </span>
-          )}
         </div>
       )}
     </section>

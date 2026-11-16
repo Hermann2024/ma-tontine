@@ -85,6 +85,10 @@ export function PreviousMonthPanel({
               <strong>{formatMoney(recap.totals.fondDeCaisse)}</strong>
             </li>
             <li>
+              <span>Épargne</span>
+              <strong>{formatMoney(recap.totals.epargne)}</strong>
+            </li>
+            <li>
               <span>Repas</span>
               <strong>{formatMoney(recap.totals.repas)}</strong>
             </li>

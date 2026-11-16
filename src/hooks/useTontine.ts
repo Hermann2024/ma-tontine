@@ -14,10 +14,16 @@ import {
   withNormalizedBeneficiaries,
 } from '../lib/beneficiaries'
 import {
+  accrueLoansToDate,
   createSession,
+  dedupeSessionsByMonth,
   emptyEntry,
-  sessionTotals,
+  findSessionByYearMonth,
+  latestSessionAsOfDate,
   normalizeLoan,
+  round2,
+  sessionDateIso,
+  sessionTotals,
   syncBorrowForSession,
   syncInterestRepaymentForSession,
   syncRepaymentForSession,
@@ -29,7 +35,20 @@ import {
   normalizePoste,
   toMemberName,
 } from '../lib/members'
-import { loadState, saveState, uid } from '../lib/storage'
+import {
+  applyRetourCoversToSessions,
+  availableRetourToUse,
+  computeRetourEnCaisseBalance,
+  sessionRetourLeftover,
+} from '../lib/retourEnCaisse'
+import {
+  loadLocalMirror,
+  loadState,
+  saveLocalMirror,
+  saveState,
+  stateWeight,
+  uid,
+} from '../lib/storage'
 import type {
   AidEvent,
   AppState,
@@ -97,6 +116,7 @@ type Action =
   | { type: 'REPLENISH_AID'; memberId: string; amount: number }
   | { type: 'CLOSE_SESSION'; closedByRole?: string }
   | { type: 'REOPEN_SESSION' }
+  | { type: 'SET_RETOUR_EN_CAISSE_USED'; amount: number }
 
 function todayParts() {
   const now = new Date()
@@ -137,6 +157,11 @@ function syncEntriesWithMembers(session: MonthSession, members: Member[]): Month
             ...prev,
             emprunt: prev.emprunt ?? 0,
             remboursementInteret: prev.remboursementInteret ?? 0,
+            // Anciennes données : l'épargne était saisie dans fond de caisse
+            epargne:
+              prev.epargne != null
+                ? Number(prev.epargne) || 0
+                : Number(prev.fondDeCaisse) || 0,
           }
         : emptyEntry(m.id)
     }),
@@ -198,6 +223,28 @@ function migrateState(raw: AppState): AppState {
     .filter((l): l is Loan => l != null)
 
   const members = raw.members.map((m) => normalizeMember(m))
+  const syncedSessions: MonthSession[] = raw.sessions.map((s) => {
+    const synced = syncEntriesWithMembers(s, members)
+    return {
+      ...synced,
+      retourEnCaisseCredited: synced.retourEnCaisseCredited || 0,
+      retourEnCaisseUsed: synced.retourEnCaisseUsed || 0,
+    }
+  })
+
+  // Une séance par mois (12 mois / an) + couverture retour en caisse si besoin
+  const sessions: MonthSession[] = applyRetourCoversToSessions(
+    dedupeSessionsByMonth(syncedSessions),
+  ).map((s) => ({
+    ...s,
+    retourEnCaisseUsed: s.retourEnCaisseUsed || 0,
+    retourEnCaisseCredited: s.retourEnCaisseCredited || 0,
+  }))
+
+  const currentStillExists = sessions.some((s) => s.id === raw.currentSessionId)
+  const currentSessionId = currentStillExists
+    ? raw.currentSessionId
+    : sessions[sessions.length - 1]?.id ?? null
 
   return {
     ...raw,
@@ -207,8 +254,10 @@ function migrateState(raw: AppState): AppState {
     aidEvents: (raw.aidEvents ?? []).map((e) =>
       normalizeAidEvent(e as Partial<AidEvent> & Record<string, unknown>),
     ),
-    sessions: raw.sessions.map((s) => syncEntriesWithMembers(s, members)),
-    loans,
+    sessions,
+    currentSessionId,
+    loans: accrueLoansToDate(loans, latestSessionAsOfDate(sessions)),
+    retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
   }
 }
 
@@ -223,6 +272,7 @@ function buildFreshState(): AppState {
     yearSettlements: [],
     aidFundBalances: defaultAidBalances(members),
     aidEvents: [],
+    retourEnCaisseBalance: 0,
     currentSessionId: session.id,
   }
 }
@@ -250,7 +300,7 @@ const CLOSED_BLOCKED: Action['type'][] = [
   'RECORD_DEUIL',
   'RECORD_NAISSANCE',
   'REPLENISH_AID',
-  'SET_SESSION_DATE',
+  'SET_RETOUR_EN_CAISSE_USED',
 ]
 
 function reducer(state: AppState, action: Action): AppState {
@@ -269,36 +319,58 @@ function reducer(state: AppState, action: Action): AppState {
       const session = currentSession(state)
       if (!session || session.closed) return state
       const stamp = new Date().toISOString()
+      const credited = sessionRetourLeftover(session)
+      const sessions = state.sessions.map((s) =>
+        s.id === session.id
+          ? {
+              ...s,
+              closed: true,
+              closedAt: stamp,
+              closedByRole: action.closedByRole || 'Bureau du jour',
+              retourEnCaisseCredited: credited,
+            }
+          : s,
+      )
       return {
         ...state,
-        sessions: state.sessions.map((s) =>
-          s.id === session.id
-            ? {
-                ...s,
-                closed: true,
-                closedAt: stamp,
-                closedByRole: action.closedByRole || 'Bureau du jour',
-              }
-            : s,
-        ),
+        sessions,
+        retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
       }
     }
 
     case 'REOPEN_SESSION': {
       const session = currentSession(state)
       if (!session || !session.closed) return state
+      const sessions = state.sessions.map((s) =>
+        s.id === session.id
+          ? {
+              ...s,
+              closed: false,
+              closedAt: undefined,
+              closedByRole: undefined,
+              retourEnCaisseCredited: 0,
+            }
+          : s,
+      )
       return {
         ...state,
-        sessions: state.sessions.map((s) =>
-          s.id === session.id
-            ? {
-                ...s,
-                closed: false,
-                closedAt: undefined,
-                closedByRole: undefined,
-              }
-            : s,
-        ),
+        sessions,
+        retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
+      }
+    }
+
+    case 'SET_RETOUR_EN_CAISSE_USED': {
+      const session = currentSession(state)
+      if (!session) return state
+      const max = availableRetourToUse(state.sessions, session)
+      const amount = round2(Math.max(0, Math.min(action.amount, max)))
+      const sessions = state.sessions.map((s) =>
+        s.id === session.id ? { ...s, retourEnCaisseUsed: amount } : s,
+      )
+      return {
+        ...state,
+        sessions,
+        retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
       }
     }
 
@@ -409,20 +481,40 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'ENSURE_SESSION': {
-      const existing = state.sessions.find(
-        (s) =>
-          s.year === action.year &&
-          s.month === action.month &&
-          s.day === action.day,
+      // Une seule séance par mois civil (année = 12 mois)
+      const existing = findSessionByYearMonth(
+        state.sessions,
+        action.year,
+        action.month,
       )
       if (existing) {
-        return { ...state, currentSessionId: existing.id }
+        const sameDay = existing.day === action.day
+        const sessions =
+          sameDay || existing.closed
+            ? state.sessions
+            : state.sessions.map((s) =>
+                s.id === existing.id ? { ...s, day: action.day } : s,
+              )
+        const current = sessions.find((s) => s.id === existing.id)!
+        return {
+          ...state,
+          sessions,
+          currentSessionId: existing.id,
+          loans: accrueLoansToDate(state.loans, sessionDateIso(current)),
+        }
       }
-      const session = createSession(action.year, action.month, action.day, state.members)
+      const session = createSession(
+        action.year,
+        action.month,
+        action.day,
+        state.members,
+      )
+      const sessions = dedupeSessionsByMonth([...state.sessions, session])
       return {
         ...state,
-        sessions: [...state.sessions, session],
+        sessions,
         currentSessionId: session.id,
+        loans: accrueLoansToDate(state.loans, sessionDateIso(session)),
       }
     }
 
@@ -430,16 +522,17 @@ function reducer(state: AppState, action: Action): AppState {
       const session = currentSession(state)
       if (!session) return state
 
+      // Mois déjà pris → ouvrir cette séance (pas de 2ᵉ séance le même mois)
       const clash = state.sessions.find(
         (s) =>
           s.id !== session.id &&
           s.year === action.year &&
-          s.month === action.month &&
-          s.day === action.day,
+          s.month === action.month,
       )
       if (clash) {
         return { ...state, currentSessionId: clash.id }
       }
+      if (session.closed) return state
 
       return {
         ...state,
@@ -575,6 +668,9 @@ function reducer(state: AppState, action: Action): AppState {
         )
       }
 
+      // Recalcule les intérêts cumulés (5 % / 2 mois) jusqu'à la séance
+      loans = accrueLoansToDate(loans, sessionDateIso(updatedSession))
+
       return { ...state, sessions, loans }
     }
 
@@ -662,16 +758,89 @@ export function useTontine() {
   const [state, dispatch] = useReducer(reducer, undefined, initialState)
   const [ready, setReady] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>(
+    'idle',
+  )
   const hydrated = useRef(false)
   const saveTimer = useRef<number | null>(null)
+  const stateRef = useRef(state)
+  const saveChain = useRef(Promise.resolve())
+  const saveGen = useRef(0)
+
+  stateRef.current = state
+
+  const persist = (keepalive = false) => {
+    if (!hydrated.current) return saveChain.current
+    const gen = ++saveGen.current
+    const snapshot = stateRef.current
+    setSaveStatus('saving')
+    saveChain.current = saveChain.current
+      .catch(() => undefined)
+      .then(() => saveState(snapshot, { keepalive }))
+      .then(() => {
+        if (gen !== saveGen.current) return
+        setSaveError(null)
+        setSaveStatus('saved')
+      })
+      .catch((err: unknown) => {
+        if (gen !== saveGen.current) return
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Sauvegarde Docker indisponible'
+        setSaveError(msg)
+        setSaveStatus('idle')
+      })
+    return saveChain.current
+  }
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       const saved = await loadState()
+      const mirror = loadLocalMirror()
       if (cancelled) return
+
+      const serverWeight = stateWeight(saved)
+      const mirrorWeight = mirror?.weight ?? 0
+
+      // Le miroir navigateur est nettement plus riche → proposer restauration
+      if (
+        mirror &&
+        mirrorWeight > 1000 &&
+        mirrorWeight > serverWeight * 1.5
+      ) {
+        const ok = confirm(
+          `Une copie locale plus complète a été trouvée dans ce navigateur (${mirrorWeight} vs ${serverWeight}).\n\nRestaurer cette copie pour ne pas perdre tes données ?`,
+        )
+        if (ok) {
+          const migrated = migrateState(mirror.state)
+          dispatch({ type: 'HYDRATE', state: migrated })
+          try {
+            await saveState(migrated, { force: true })
+          } catch (err) {
+            setSaveError(
+              err instanceof Error ? err.message : 'Restauration locale impossible',
+            )
+          }
+          hydrated.current = true
+          setReady(true)
+          return
+        }
+      }
+
       if (saved && saved.members.length > 0) {
-        dispatch({ type: 'HYDRATE', state: migrateState(saved) })
+        const migrated = migrateState(saved)
+        dispatch({ type: 'HYDRATE', state: migrated })
+        saveLocalMirror(migrated)
+      } else if (mirror && mirror.state.members.length > 0) {
+        const migrated = migrateState(mirror.state)
+        dispatch({ type: 'HYDRATE', state: migrated })
+        try {
+          await saveState(migrated)
+        } catch {
+          /* serveur indisponible : on garde au moins le miroir à l'écran */
+        }
       } else {
         const fresh = buildFreshState()
         dispatch({ type: 'HYDRATE', state: fresh })
@@ -693,14 +862,37 @@ export function useTontine() {
     if (!hydrated.current) return
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => {
-      saveState(state)
-        .then(() => setSaveError(null))
-        .catch(() => setSaveError('Sauvegarde Docker indisponible'))
+      saveTimer.current = null
+      void persist()
     }, 400)
     return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current)
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current)
+        saveTimer.current = null
+      }
     }
   }, [state])
+
+  useEffect(() => {
+    const flush = () => {
+      if (!hydrated.current) return
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current)
+        saveTimer.current = null
+      }
+      void persist(true)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', onVisibility)
+      flush()
+    }
+  }, [])
 
   const session = currentSession(state)
 
@@ -711,5 +903,6 @@ export function useTontine() {
     loans: state.loans as Loan[],
     ready,
     saveError,
+    saveStatus,
   }
 }
