@@ -1,7 +1,9 @@
 import {
+  DEFAULT_ASSOCIATION_SETTINGS,
   INTEREST_RATE,
   LOAN_DURATION_MONTHS,
   emptySessionBureau,
+  type AssociationSettings,
   type Loan,
   type LoanPayment,
   type Member,
@@ -11,6 +13,24 @@ import {
   type YearEndSettlement,
 } from '../types'
 import { uid } from './storage'
+
+export type LoanRuleOpts = {
+  interestRate?: number
+  periodMonths?: number
+  interestAccruesFrom?: AssociationSettings['interestAccruesFrom']
+}
+
+function loanPeriodMonths(loan: Loan, opts?: LoanRuleOpts): number {
+  const n = Number(
+    opts?.periodMonths ?? loan.periodMonths ?? LOAN_DURATION_MONTHS,
+  )
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : LOAN_DURATION_MONTHS
+}
+
+function loanRate(loan: Loan, opts?: LoanRuleOpts): number {
+  const r = Number(opts?.interestRate ?? loan.interestRate ?? INTEREST_RATE)
+  return Number.isFinite(r) && r >= 0 ? r : INTEREST_RATE
+}
 
 export function round2(n: number): number {
   return Math.round(n * 100) / 100
@@ -154,8 +174,8 @@ function periodInterestForPrincipal(principal: number, rate: number): number {
 }
 
 /**
- * Nombre de périodes de 2 mois depuis l'emprunt (0 = mois d'emprunt).
- * Seul le mois compte : emprunt en juillet → nov. = 2 périodes écoulées après la 1ʳᵉ.
+ * Nombre de périodes d'intérêts échues depuis l'emprunt.
+ * La 1ʳᵉ période tombe à emprunt + 2 mois (ex. sept. → nov. = 1 période).
  */
 export function loanPeriodsElapsed(borrowDate: string, asOfDate: string): number {
   if (yearMonthKey(asOfDate) < yearMonthKey(borrowDate)) return 0
@@ -168,9 +188,11 @@ export function loanPeriodsElapsed(borrowDate: string, asOfDate: string): number
 
 export function normalizeLoan(loan: Loan): Loan {
   const rate = loan.interestRate ?? INTEREST_RATE
+  const periodMonths = loanPeriodMonths(loan)
   return {
     ...loan,
     interestRate: rate,
+    periodMonths,
     remainingPrincipal: round2(loan.remainingPrincipal),
     currentPeriodInterest: round2(
       Number.isFinite(loan.currentPeriodInterest)
@@ -187,23 +209,33 @@ export function createLoan(
   amount: number,
   borrowDate: string,
   asOfDate = borrowDate,
+  rules?: LoanRuleOpts,
 ): Loan {
   const principal = round2(amount)
+  const interestRate = loanRate(
+    { interestRate: rules?.interestRate ?? INTEREST_RATE } as Loan,
+    rules,
+  )
+  const periodMonths = loanPeriodMonths(
+    { periodMonths: rules?.periodMonths ?? LOAN_DURATION_MONTHS } as Loan,
+    rules,
+  )
   const base: Loan = {
     id: uid(),
     memberId,
     sessionId,
     originalAmount: principal,
     remainingPrincipal: principal,
-    interestRate: INTEREST_RATE,
+    interestRate,
+    periodMonths,
     borrowDate,
-    dueDate: addMonths(borrowDate, LOAN_DURATION_MONTHS),
+    dueDate: addMonths(borrowDate, periodMonths),
     status: principal > 0 ? 'actif' : 'rembourse',
     payments: [],
     currentPeriodInterest: 0,
     currentPeriodInterestPaid: 0,
   }
-  return rebuildLoanFromScratch(base, principal, asOfDate)
+  return rebuildLoanFromScratch(base, principal, asOfDate, rules)
 }
 
 function sortPayments(payments: LoanPayment[]): LoanPayment[] {
@@ -213,16 +245,23 @@ function sortPayments(payments: LoanPayment[]): LoanPayment[] {
 }
 
 /**
- * Rejoue l'emprunt : tous les 2 mois calendaires depuis le mois d'emprunt
- * (le jour n'importe pas), si du capital reste → +5 % d'intérêts cumulés.
+ * Rejoue l'emprunt : 5 % du capital emprunté tous les N mois calendaires
+ * (le jour n'importe pas), dès le mois d'emprunt (from_borrow) ou après
+ * la 1ʳᵉ période (after_period), tant que le capital n'est pas soldé.
+ * Ex. from_borrow : 200 € en septembre → 10 € dès septembre, puis nov., etc.
  * Les remboursements d'intérêts diminuent le cumul dû.
  */
 export function rebuildLoanFromScratch(
   loan: Loan,
   originalAmount: number,
   asOfDate?: string,
+  rules?: LoanRuleOpts,
 ): Loan {
-  const rate = loan.interestRate ?? INTEREST_RATE
+  const rate = loanRate(loan, rules)
+  const periodMonths = loanPeriodMonths(loan, rules)
+  const accruesFrom =
+    rules?.interestAccruesFrom ??
+    DEFAULT_ASSOCIATION_SETTINGS.interestAccruesFrom
   const borrowDate = loan.borrowDate
   const payments = sortPayments(loan.payments)
   const lastPay = payments.reduce(
@@ -237,25 +276,38 @@ export function rebuildLoanFromScratch(
   let remaining = round2(Math.max(0, originalAmount))
   let interestAccrued = 0
   let interestPaidTotal = 0
-  let nextBoundary = borrowDate
+  // after_period : 1ʳᵉ échéance = emprunt + N mois ; from_borrow : dès l'emprunt
+  let nextBoundary =
+    accruesFrom === 'from_borrow'
+      ? borrowDate
+      : addMonths(borrowDate, periodMonths)
+  /** Mois de la dernière période d'intérêts générée (pour annuler si remboursement total le même mois). */
+  let lastAccrualYm: string | null = null
   const keptPayments: LoanPayment[] = []
+  const periodInterest = periodInterestForPrincipal(originalAmount, rate)
 
   const accrueUntil = (untilDate: string) => {
-    // Comparaison année-mois uniquement (ex. 19/07 et 15/11 → juil. + sept. + nov.)
-    // 5 % de la somme empruntée (montant initial), tous les 2 mois, tant que le capital n'est pas soldé.
+    // Comparaison année-mois uniquement
+    // Taux × capital emprunté, tous les N mois, tant que le capital n'est pas soldé.
     while (yearMonthLte(nextBoundary, untilDate)) {
       if (remaining > 0.009) {
-        interestAccrued = round2(
-          interestAccrued +
-            periodInterestForPrincipal(originalAmount, rate),
-        )
+        interestAccrued = round2(interestAccrued + periodInterest)
+        lastAccrualYm = yearMonthKey(nextBoundary)
       }
-      nextBoundary = addMonths(nextBoundary, LOAN_DURATION_MONTHS)
+      nextBoundary = addMonths(nextBoundary, periodMonths)
     }
   }
 
-  // Première période à la date d'emprunt
-  accrueUntil(borrowDate)
+  /** Emprunt soldé le mois même où la période a été ouverte → pas d'intérêts pour ce mois. */
+  const waiveInterestIfRepaidSameMonth = (paymentDate: string) => {
+    if (remaining > 0.009) return
+    if (!lastAccrualYm || lastAccrualYm !== yearMonthKey(paymentDate)) return
+    const unpaid = round2(Math.max(0, interestAccrued - interestPaidTotal))
+    const waive = round2(Math.min(periodInterest, unpaid))
+    if (waive <= 0.009) return
+    interestAccrued = round2(interestAccrued - waive)
+    lastAccrualYm = null
+  }
 
   for (const p of payments) {
     // Générer les intérêts de toutes les périodes atteintes avant/au paiement
@@ -294,6 +346,7 @@ export function rebuildLoanFromScratch(
           interestPaid: 0,
           kind: 'principal',
         })
+        waiveInterestIfRepaidSameMonth(p.date)
       }
     } else {
       // Ancien mixte : capital puis intérêts
@@ -311,6 +364,7 @@ export function rebuildLoanFromScratch(
           interestPaid: 0,
           kind: 'principal',
         })
+        waiveInterestIfRepaidSameMonth(p.date)
       }
       if (ir > 0.009) {
         const due = round2(Math.max(0, interestAccrued - interestPaidTotal))
@@ -341,6 +395,7 @@ export function rebuildLoanFromScratch(
     originalAmount: round2(originalAmount),
     remainingPrincipal: remaining <= 0.009 ? 0 : remaining,
     interestRate: rate,
+    periodMonths,
     dueDate: nextBoundary,
     payments: keptPayments,
     currentPeriodInterest: interestAccrued,
@@ -416,11 +471,27 @@ export function applyPaymentToLoan(
   return applyPrincipalPayment(loan, amount, sessionId, date)
 }
 
-/** Recalcule tous les emprunts jusqu'à une date (cumul 5 % / 2 mois). */
-export function accrueLoansToDate(loans: Loan[], asOfDate: string): Loan[] {
+/** Recalcule tous les emprunts jusqu'à une date (cumul 5 % / N mois). */
+export function accrueLoansToDate(
+  loans: Loan[],
+  asOfDate: string,
+  rules?: LoanRuleOpts,
+): Loan[] {
   return loans.map((l) =>
-    rebuildLoanFromScratch(normalizeLoan(l), l.originalAmount, asOfDate),
+    rebuildLoanFromScratch(normalizeLoan(l), l.originalAmount, asOfDate, rules),
   )
+}
+
+/** Règles d'intérêts tirées des paramètres association. */
+export function loanRulesFromSettings(
+  settings?: AssociationSettings | null,
+): LoanRuleOpts {
+  const s = settings || DEFAULT_ASSOCIATION_SETTINGS
+  return {
+    interestRate: s.loanInterestRate,
+    periodMonths: s.loanPeriodMonths,
+    interestAccruesFrom: s.interestAccruesFrom,
+  }
 }
 
 export function latestSessionAsOfDate(sessions: MonthSession[]): string {
@@ -508,6 +579,7 @@ export function syncBorrowForSession(
   memberId: string,
   session: MonthSession,
   amount: number,
+  rules?: LoanRuleOpts,
 ): Loan[] {
   const borrowDate = sessionDateIso(session)
   const existing = loans.find(
@@ -524,11 +596,14 @@ export function syncBorrowForSession(
   }
 
   if (!existing) {
-    return [...loans, createLoan(memberId, session.id, amount, borrowDate)]
+    return [
+      ...loans,
+      createLoan(memberId, session.id, amount, borrowDate, borrowDate, rules),
+    ]
   }
 
   return loans.map((l) =>
-    l.id === existing.id ? rebuildLoanFromScratch(l, amount) : l,
+    l.id === existing.id ? rebuildLoanFromScratch(l, amount, undefined, rules) : l,
   )
 }
 
@@ -667,15 +742,231 @@ export function annualSavingsByMember(
 }
 
 /**
- * Pool d'intérêts de l'année = total des intérêts générés sur chaque emprunt
- * (5 % de la somme empruntée tous les 2 mois), pas seulement les intérêts déjà versés.
+ * Intérêts bruts générés par tous les emprunts de l'année
+ * (5 % / 2 mois sur chaque prêt).
  */
-export function annualInterestPool(loans: Loan[], year: number): number {
+export function annualLoanInterestGenerated(
+  loans: Loan[],
+  year: number,
+): number {
   return round2(
     loans
       .filter((l) => String(l.borrowDate || '').startsWith(String(year)))
       .reduce((sum, l) => sum + Number(l.currentPeriodInterest || 0), 0),
   )
+}
+
+/** Somme des capitaux empruntés sur l'année (montant initial des prêts). */
+export function annualBorrowedPrincipal(loans: Loan[], year: number): number {
+  return round2(
+    loans
+      .filter((l) => String(l.borrowDate || '').startsWith(String(year)))
+      .reduce((sum, l) => sum + Number(l.originalAmount || 0), 0),
+  )
+}
+
+/**
+ * Date d'arrêté pour le bilan d'une année = dernière séance de l'année,
+ * sinon 31/12 de l'année.
+ */
+export function yearSettlementAsOfDate(
+  sessions: MonthSession[],
+  year: number,
+): string {
+  const yearSessions = sessions.filter((s) => s.year === year)
+  if (yearSessions.length === 0) return `${year}-12-31`
+  return latestSessionAsOfDate(yearSessions)
+}
+
+export type SavingsDeposit = {
+  id: string
+  memberId: string
+  date: string
+  amount: number
+  remaining: number
+}
+
+export type LoanFundingShare = {
+  loanId: string
+  memberId: string
+  amount: number
+}
+
+/** Dépôts d'épargne de l'année, ordonnés chronologiquement. */
+export function listSavingsDeposits(
+  sessions: MonthSession[],
+  year: number,
+): SavingsDeposit[] {
+  const deposits: SavingsDeposit[] = []
+  const yearSessions = [...sessions]
+    .filter((s) => s.year === year)
+    .sort(
+      (a, b) =>
+        a.month - b.month || a.day - b.day || a.id.localeCompare(b.id),
+    )
+  for (const session of yearSessions) {
+    const date = sessionDateIso(session)
+    for (const entry of session.entries) {
+      const amount = round2(entry.epargne || 0)
+      if (amount <= 0.009) continue
+      deposits.push({
+        id: `${session.id}:${entry.memberId}`,
+        memberId: entry.memberId,
+        date,
+        amount,
+        remaining: amount,
+      })
+    }
+  }
+  return deposits
+}
+
+/**
+ * Matching dépôt → emprunt (FIFO) :
+ * un dépôt ne finance que les emprunts du même mois ou après.
+ * Le reste de l'emprunt (si épargne insuffisante) vient de la caisse
+ * et ne génère pas d'intérêts pour les épargnants.
+ */
+export function allocateSavingsToLoans(
+  deposits: SavingsDeposit[],
+  loans: Loan[],
+  year: number,
+): LoanFundingShare[] {
+  const pool = deposits.map((d) => ({ ...d }))
+  const yearLoans = [...loans]
+    .filter((l) => String(l.borrowDate || '').startsWith(String(year)))
+    .sort(
+      (a, b) =>
+        yearMonthKey(a.borrowDate).localeCompare(yearMonthKey(b.borrowDate)) ||
+        a.borrowDate.localeCompare(b.borrowDate) ||
+        a.id.localeCompare(b.id),
+    )
+
+  const shares: LoanFundingShare[] = []
+  for (const loan of yearLoans) {
+    let need = round2(loan.originalAmount || 0)
+    if (need <= 0.009) continue
+    for (const deposit of pool) {
+      if (need <= 0.009) break
+      if (deposit.remaining <= 0.009) continue
+      // Le dépôt doit être disponible au mois de l'emprunt
+      if (yearMonthKey(deposit.date) > yearMonthKey(loan.borrowDate)) continue
+      const used = round2(Math.min(need, deposit.remaining))
+      if (used <= 0.009) continue
+      shares.push({
+        loanId: loan.id,
+        memberId: deposit.memberId,
+        amount: used,
+      })
+      deposit.remaining = round2(deposit.remaining - used)
+      need = round2(need - used)
+    }
+  }
+
+  // Fusionne les parts d'un même membre sur un même prêt
+  const merged = new Map<string, LoanFundingShare>()
+  for (const share of shares) {
+    const key = `${share.loanId}::${share.memberId}`
+    const prev = merged.get(key)
+    if (prev) prev.amount = round2(prev.amount + share.amount)
+    else merged.set(key, { ...share })
+  }
+  return [...merged.values()]
+}
+
+/**
+ * Intérêts par épargnant (dépôts segmentés mois par mois) :
+ * - chaque emprunt génère 5 % du montant emprunté tous les N mois
+ *   dès le mois d'emprunt (tant que le capital n'est pas soldé) ;
+ * - seuls les euros d'épargne déjà déposés à la date de l'emprunt
+ *   et réellement affectés à ce prêt reçoivent ces intérêts ;
+ * - un dépôt de juillet ne produit rien sur un emprunt de juin ;
+ * - on ne calcule jamais 5 % sur le cumul annuel (ex. 6000 €) d'un coup.
+ */
+export function computeSaverInterestByMember(
+  year: number,
+  sessions: MonthSession[],
+  loans: Loan[],
+  asOfDate?: string,
+  rules?: LoanRuleOpts,
+): {
+  asOf: string
+  accruedLoans: Loan[]
+  fundings: LoanFundingShare[]
+  interestByMember: Map<string, number>
+  totalInterestToSavers: number
+  totalLoanInterest: number
+  totalFundedBySavings: number
+} {
+  const asOf = asOfDate || yearSettlementAsOfDate(sessions, year)
+  const accruedLoans = accrueLoansToDate(loans, asOf, rules)
+  const deposits = listSavingsDeposits(sessions, year)
+  const fundings = allocateSavingsToLoans(deposits, accruedLoans, year)
+  const fundingsByLoan = new Map<string, LoanFundingShare[]>()
+  for (const f of fundings) {
+    const list = fundingsByLoan.get(f.loanId) ?? []
+    list.push(f)
+    fundingsByLoan.set(f.loanId, list)
+  }
+
+  const interestByMember = new Map<string, number>()
+  let totalInterestToSavers = 0
+  let totalLoanInterest = 0
+  let totalFundedBySavings = 0
+
+  for (const loan of accruedLoans) {
+    if (!String(loan.borrowDate || '').startsWith(String(year))) continue
+    const interest = round2(loan.currentPeriodInterest || 0)
+    totalLoanInterest = round2(totalLoanInterest + interest)
+    const original = round2(loan.originalAmount || 0)
+    if (original <= 0.009 || interest <= 0.009) continue
+
+    const shares = fundingsByLoan.get(loan.id) ?? []
+    const funded = round2(shares.reduce((s, x) => s + x.amount, 0))
+    totalFundedBySavings = round2(totalFundedBySavings + funded)
+    if (funded <= 0.009) continue
+
+    // Part d'intérêts = intérêts du prêt × (euros de ce dépôt déjà prêts / montant emprunté)
+    for (const share of shares) {
+      const part = round2(interest * (share.amount / original))
+      if (part <= 0) continue
+      interestByMember.set(
+        share.memberId,
+        round2((interestByMember.get(share.memberId) ?? 0) + part),
+      )
+      totalInterestToSavers = round2(totalInterestToSavers + part)
+    }
+  }
+
+  return {
+    asOf,
+    accruedLoans,
+    fundings,
+    interestByMember,
+    totalInterestToSavers,
+    totalLoanInterest,
+    totalFundedBySavings,
+  }
+}
+
+/**
+ * Pool d'intérêts réellement versé aux épargnants
+ * (= intérêts des emprunts sur la part financée par l'épargne).
+ */
+export function annualInterestPool(
+  loans: Loan[],
+  year: number,
+  sessions?: MonthSession[],
+  rules?: LoanRuleOpts,
+): number {
+  if (!sessions) return annualLoanInterestGenerated(loans, year)
+  return computeSaverInterestByMember(year, sessions, loans, undefined, rules)
+    .totalInterestToSavers
+}
+
+/** @deprecated alias — préférer annualLoanInterestGenerated */
+export function annualInterestPoolRaw(loans: Loan[], year: number): number {
+  return annualLoanInterestGenerated(loans, year)
 }
 
 export function computeYearEndSettlement(
@@ -684,20 +975,24 @@ export function computeYearEndSettlement(
   sessions: MonthSession[],
   loans: Loan[],
   existing?: YearEndSettlement,
+  rules?: LoanRuleOpts,
 ): YearEndSettlement {
   const savings = annualSavingsByMember(sessions, year)
-  const interestPool = annualInterestPool(loans, year)
   const totalEpargne = round2(
     members.reduce((sum, m) => sum + (savings.get(m.id) ?? 0), 0),
   )
+  const { interestByMember, totalInterestToSavers } = computeSaverInterestByMember(
+    year,
+    sessions,
+    loans,
+    undefined,
+    rules,
+  )
 
-  // Intérêts attribués uniquement aux épargnants, au prorata de leur épargne
   const lines: YearEndLine[] = members.map((m) => {
     const epargneVersee = round2(savings.get(m.id) ?? 0)
     const interetEngendre =
-      interestPool > 0 && totalEpargne > 0 && epargneVersee > 0.009
-        ? round2((interestPool * epargneVersee) / totalEpargne)
-        : 0
+      epargneVersee > 0.009 ? round2(interestByMember.get(m.id) ?? 0) : 0
     return {
       memberId: m.id,
       epargneVersee,
@@ -706,11 +1001,12 @@ export function computeYearEndSettlement(
     }
   })
 
+  // Ajuste les centimes d'arrondi sur le plus gros épargnant bénéficiaire
   const allocatedInterets = round2(lines.reduce((s, l) => s + l.interetEngendre, 0))
-  const remainder = round2(interestPool - allocatedInterets)
-  const savers = lines.filter((l) => l.epargneVersee > 0.009)
+  const remainder = round2(totalInterestToSavers - allocatedInterets)
+  const savers = lines.filter((l) => l.interetEngendre > 0.009)
   if (remainder !== 0 && savers.length > 0) {
-    const target = [...savers].sort((a, b) => b.epargneVersee - a.epargneVersee)[0]
+    const target = [...savers].sort((a, b) => b.interetEngendre - a.interetEngendre)[0]
     target.interetEngendre = round2(target.interetEngendre + remainder)
     target.total = round2(target.epargneVersee + target.interetEngendre)
   }
@@ -726,12 +1022,20 @@ export function computeYearEndSettlement(
   }
 }
 
-export function formatMoney(value: number): string {
-  return new Intl.NumberFormat('fr-FR', {
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-  }).format(value)
+export function formatMoney(value: number, currency = 'EUR'): string {
+  try {
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: currency || 'EUR',
+      minimumFractionDigits: 2,
+    }).format(value)
+  } catch {
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: 2,
+    }).format(value)
+  }
 }
 
 export function formatDateFr(iso: string): string {

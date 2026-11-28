@@ -10,12 +10,13 @@ import {
   computeRetourCoverPlan,
   potTotalWithRetour,
 } from '../lib/retourEnCaisse'
-import { MAX_POT_BENEFICIARIES, type Member, type MonthSession } from '../types'
+import type { AssociationSettings, Member, MonthSession } from '../types'
 
 interface Props {
   members: Member[]
   session: MonthSession
   sessions: MonthSession[]
+  settings: AssociationSettings
   onToggleBeneficiary: (memberId: string) => void
   onSetBeneficiaryAmount: (memberId: string, amount: number) => void
   onSetAllAmounts: (amounts: Record<string, number>) => void
@@ -27,6 +28,7 @@ export function PotSharePanel({
   members,
   session,
   sessions,
+  settings,
   onToggleBeneficiary,
   onSetBeneficiaryAmount,
   onSetAllAmounts,
@@ -43,7 +45,8 @@ export function PotSharePanel({
   const canCover = coverPlan.coverAmount > 0.009
   const memberMap = new Map(members.map((m) => [m.id, m]))
   const selected = new Set(shares.map((s) => s.memberId))
-  const canAdd = shares.length < MAX_POT_BENEFICIARIES
+  const maxBenef = settings.maxCotisationBeneficiaries
+  const canAdd = shares.length < maxBenef
 
   /** Texte local pour saisir confortablement (ex. 7000) sans perdre le focus */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -108,22 +111,22 @@ export function PotSharePanel({
     <section className="panel pot-share">
       <div className="panel-head">
         <div>
-          <h2>Répartition du pot</h2>
+          <h2>Répartition de la cotisation</h2>
         </div>
       </div>
 
       <div className="pot-share-summary">
         <div className="pot-share-stat">
           <span>
-            Pot
+            Cotisation collective
             {fromRetour > 0
-              ? ' = cotisations + retour en caisse'
-              : ' = Σ cotisations'}
+              ? ' = versements + retour en caisse'
+              : ' = Σ versements'}
           </span>
           <strong>{formatMoney(summary.potTotal)}</strong>
         </div>
         <div className="pot-share-stat">
-          <span>Dons (souhaits)</span>
+          <span>Parts (souhaits)</span>
           <strong>{formatMoney(summary.allocated)}</strong>
         </div>
         <div
@@ -166,7 +169,7 @@ export function PotSharePanel({
 
       {summary.retourEnCaisse > 0 && !summary.overAllocated && (
         <p className="pot-share-hint">
-          Les postulants n&apos;ont pas pris tout le pot :{' '}
+          Les postulants n&apos;ont pas pris toute la cotisation :{' '}
           <strong>{formatMoney(summary.retourEnCaisse)}</strong> iront au{' '}
           <strong>retour en caisse</strong> à la clôture, pour les mois suivants.
         </p>
@@ -174,8 +177,8 @@ export function PotSharePanel({
 
       {summary.overAllocated && (
         <p className="pot-share-hint" style={{ color: 'var(--coral)' }}>
-          Pot insuffisant de <strong>{formatMoney(deficit)}</strong> par rapport
-          aux souhaits des postulants.
+          Cotisation insuffisante de <strong>{formatMoney(deficit)}</strong> par
+          rapport aux souhaits des postulants.
           {fromRetour > 0.009 && (
             <>
               {' '}
@@ -192,8 +195,8 @@ export function PotSharePanel({
 
       {fromRetour > 0.009 && !summary.overAllocated && (
         <p className="pot-share-hint">
-          Pot complété avec <strong>{formatMoney(fromRetour)}</strong> issus du
-          retour en caisse des mois précédents.
+          Cotisation complétée avec <strong>{formatMoney(fromRetour)}</strong>{' '}
+          issus du retour en caisse des mois précédents.
         </p>
       )}
 
@@ -222,7 +225,7 @@ export function PotSharePanel({
             <option value="">
               {canAdd
                 ? 'Choisir un membre…'
-                : `Maximum ${MAX_POT_BENEFICIARIES} atteints`}
+                : `Maximum ${maxBenef} atteints`}
             </option>
             {members
               .filter((m) => !selected.has(m.id))
@@ -233,7 +236,7 @@ export function PotSharePanel({
               ))}
           </select>
         </div>
-        {shares.length > 0 && (
+        {shares.length > 0 && settings.enableEqualCotisationShare && (
           <button
             type="button"
             className="btn btn-primary"
@@ -242,7 +245,7 @@ export function PotSharePanel({
             title={
               summary.potTotal <= 0
                 ? 'Saisis d’abord les cotisations du mois'
-                : 'Répartir le pot également'
+                : 'Répartir la cotisation également'
             }
           >
             Partager à parts égales
@@ -276,7 +279,7 @@ export function PotSharePanel({
                 </header>
                 <div className="field">
                   <label htmlFor={`wish-${share.memberId}`}>
-                    Souhait (pris sur le pot)
+                    Souhait (pris sur la cotisation)
                   </label>
                   <input
                     id={`wish-${share.memberId}`}
@@ -284,7 +287,7 @@ export function PotSharePanel({
                     inputMode="decimal"
                     className="pot-amount-input"
                     value={drafts[share.memberId] ?? ''}
-                    placeholder="ex. 7000 (pas la cotisation)"
+                    placeholder="ex. 7000"
                     disabled={readOnly}
                     onChange={(e) => {
                       const raw = e.target.value
@@ -297,7 +300,7 @@ export function PotSharePanel({
                   />
                 </div>
                 <div className="pot-share-card-meta">
-                  <span>{pct} % du pot</span>
+                  <span>{pct} % de la cotisation</span>
                   {!readOnly && (
                     <button
                       type="button"

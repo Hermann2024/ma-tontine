@@ -5,6 +5,7 @@ import {
   computeMemberMonthSituations,
   computeYearReadiness,
 } from '../lib/memberSituation'
+import { latestSessionMonth } from '../lib/yearReview'
 import type {
   AidEvent,
   Loan,
@@ -19,6 +20,8 @@ interface Props {
   loans: Loan[]
   aidFundBalances: Record<string, number>
   aidEvents: AidEvent[]
+  /** Si défini : n'affiche que ce membre (vue adhérent) */
+  filterMemberId?: string | null
 }
 
 export function MemberSituationPanel({
@@ -28,17 +31,25 @@ export function MemberSituationPanel({
   loans,
   aidFundBalances,
   aidEvents,
+  filterMemberId = null,
 }: Props) {
+  // Toujours arrêter la situation à jan → dernier mois de l'année (ex. novembre),
+  // pas seulement à la séance courante (ex. février).
+  const asOfMonth = latestSessionMonth(sessions, session.year)
+  const memberOnly = Boolean(filterMemberId)
+  const visibleMembers = memberOnly
+    ? members.filter((m) => m.id === filterMemberId)
+    : members
   const situations = computeMemberMonthSituations(
     session,
     sessions,
-    members,
+    visibleMembers,
     loans,
     aidFundBalances,
-  )
+  ).filter((s) => !filterMemberId || s.memberId === filterMemberId)
   const readiness = computeYearReadiness(
     session.year,
-    session.month,
+    asOfMonth,
     members,
     sessions,
     loans,
@@ -50,12 +61,14 @@ export function MemberSituationPanel({
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2>Situation des membres</h2>
+          <h2>{memberOnly ? 'Ma situation' : 'Situation des membres'}</h2>
           <p>
-            Récapitulatif de la séance et préparation de fin d&apos;année
-            (échéanciers, emprunts, épargne, retour en caisse).
+            {memberOnly
+              ? 'Ta situation personnelle pour la réunion (invisible aux autres adhérents).'
+              : 'Récapitulatif de la séance et préparation de fin d’année (échéanciers, emprunts, épargne, retour en caisse). Réservé au bureau.'}
           </p>
         </div>
+        {!memberOnly && (
         <button
           type="button"
           className="btn btn-gold"
@@ -63,7 +76,7 @@ export function MemberSituationPanel({
           onClick={() =>
             downloadGroupSituationPdf({
               year: session.year,
-              asOfMonth: session.month,
+              asOfMonth,
               members,
               sessions,
               loans,
@@ -74,8 +87,10 @@ export function MemberSituationPanel({
         >
           Télécharger situation complète
         </button>
+        )}
       </div>
 
+      {!memberOnly && (
       <div className="stats" style={{ marginBottom: '1rem' }}>
         <div className="stat">
           <label>Séances clôturées</label>
@@ -108,8 +123,9 @@ export function MemberSituationPanel({
           <strong>{formatMoney(readiness.totalInteretsPrevus)}</strong>
         </div>
       </div>
+      )}
 
-      {readiness.issues.length > 0 && (
+      {!memberOnly && readiness.issues.length > 0 && (
         <>
           <h3 className="integrity-subtitle">Points d&apos;attention {session.year}</h3>
           <ul className="integrity-list">
@@ -149,7 +165,7 @@ export function MemberSituationPanel({
               <th>Membre</th>
               <th>Cotisation</th>
               <th>Suggérée</th>
-              <th>Pot reçu</th>
+              <th>Cotisation reçue</th>
               <th>Épargne</th>
               <th>Emprunt</th>
               <th>Remb. cap.</th>

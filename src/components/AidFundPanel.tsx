@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react'
-import { aidToReplenish, ensureAidBalances } from '../lib/aidFund'
+import { aidEventKindLabel, aidToReplenish, ensureAidBalances } from '../lib/aidFund'
 import { formatMoney } from '../lib/finance'
 import { displayName } from '../lib/members'
 import {
   DEUIL_REASONS,
-  FOND_AIDE_CIBLE,
-  FOND_AIDE_DEUIL,
-  NAISSANCE_DON,
   type AidEvent,
+  type AssociationSettings,
   type DeuilReason,
   type Member,
 } from '../types'
@@ -16,6 +14,7 @@ interface Props {
   members: Member[]
   aidFundBalances: Record<string, number>
   aidEvents: AidEvent[]
+  settings: AssociationSettings
   onRecordDeuil: (
     beneficiaryId: string,
     reason: DeuilReason,
@@ -34,14 +33,24 @@ export function AidFundPanel({
   members,
   aidFundBalances,
   aidEvents,
+  settings,
   onRecordDeuil,
   onRecordNaissance,
   onReplenish,
   readOnly = false,
 }: Props) {
+  const cible = settings.fondAideCible
+  const deuil = settings.fondAideDeuil
+  const naissanceFromCatalog = settings.occasionTypes.find(
+    (o) => o.id === 'naissance' && o.enabled,
+  )
+  const naissance =
+    naissanceFromCatalog?.amountPerMember ?? settings.naissanceDon
+  const money = (n: number) => formatMoney(n, settings.currency)
+
   const balances = useMemo(
-    () => ensureAidBalances(aidFundBalances, members),
-    [aidFundBalances, members],
+    () => ensureAidBalances(aidFundBalances, members, cible),
+    [aidFundBalances, members, cible],
   )
   const [beneficiaryId, setBeneficiaryId] = useState(members[0]?.id ?? '')
   const [reason, setReason] = useState<DeuilReason>('Père')
@@ -57,218 +66,225 @@ export function AidFundPanel({
   const [naissanceNote, setNaissanceNote] = useState('')
   const [naissanceError, setNaissanceError] = useState<string | null>(null)
 
-  const totalDeuil =
-    members.length > 1 ? (members.length - 1) * FOND_AIDE_DEUIL : 0
+  const totalDeuil = members.length > 1 ? (members.length - 1) * deuil : 0
   const totalNaissance =
-    members.length > 1 ? (members.length - 1) * NAISSANCE_DON : 0
+    members.length > 1 ? (members.length - 1) * naissance : 0
+
+  if (!settings.enableFondAide && !settings.enableNaissance) {
+    return (
+      <section className="panel">
+        <h2>Solidarité</h2>
+        <p>
+          Fond d&apos;aide et naissances sont désactivés dans les paramètres de
+          l&apos;association.
+        </p>
+      </section>
+    )
+  }
 
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2>Fond d&apos;aide &amp; occasions</h2>
+          <h2>Fond d&apos;aide &amp; naissances</h2>
         </div>
       </div>
 
-      <div className="stats" style={{ marginBottom: '1rem' }}>
-        <div className="stat">
-          <label>Cible fond d&apos;aide</label>
-          <strong>{formatMoney(FOND_AIDE_CIBLE)}</strong>
+      {settings.enableFondAide && (
+        <div className="stats" style={{ marginBottom: '1rem' }}>
+          <div className="stat">
+            <label>Cible fond d&apos;aide</label>
+            <strong>{money(cible)}</strong>
+          </div>
+          <div className="stat">
+            <label>Deuil / membre</label>
+            <strong>{money(deuil)}</strong>
+          </div>
+          <div className="stat">
+            <label>Versé au endeuillé</label>
+            <strong>{money(totalDeuil)}</strong>
+          </div>
+          {settings.enableNaissance && (
+            <>
+              <div className="stat">
+                <label>Naissance / membre</label>
+                <strong>{money(naissance)}</strong>
+              </div>
+              <div className="stat">
+                <label>Versé au parent</label>
+                <strong>{money(totalNaissance)}</strong>
+              </div>
+            </>
+          )}
         </div>
-        <div className="stat">
-          <label>Deuil / membre</label>
-          <strong>{formatMoney(FOND_AIDE_DEUIL)}</strong>
-        </div>
-        <div className="stat">
-          <label>Versé au endeuillé</label>
-          <strong>{formatMoney(totalDeuil)}</strong>
-        </div>
-        <div className="stat">
-          <label>Naissance / membre</label>
-          <strong>{formatMoney(NAISSANCE_DON)}</strong>
-        </div>
-        <div className="stat">
-          <label>Versé au parent</label>
-          <strong>{formatMoney(totalNaissance)}</strong>
-        </div>
-      </div>
+      )}
 
-      <div className="table-wrap cell-grid" style={{ marginBottom: '1rem' }}>
-        <table className="grid-table" style={{ minWidth: 520 }}>
-          <thead>
-            <tr>
-              <th>Membre</th>
-              <th>Fond d&apos;aide</th>
-              <th>À recompléter</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((m) => {
-              const solde = balances[m.id] ?? FOND_AIDE_CIBLE
-              const need = aidToReplenish(solde)
-              return (
-                <tr key={m.id}>
-                  <td className="name-cell">{displayName(m)}</td>
-                  <td>{formatMoney(solde)}</td>
-                  <td>{formatMoney(need)}</td>
-                  <td>
-                    {need > 0 && !readOnly && (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onReplenish(m.id, need)}
-                      >
-                        Recompléter {formatMoney(need)}
-                      </button>
+      {settings.enableFondAide && (
+        <div className="table-wrap cell-grid" style={{ marginBottom: '1rem' }}>
+          <table className="grid-table" style={{ minWidth: 520 }}>
+            <thead>
+              <tr>
+                <th>Membre</th>
+                <th>Solde</th>
+                <th>À recompléter</th>
+                {!readOnly && <th>Action</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => {
+                const bal = balances[m.id] ?? cible
+                const need = aidToReplenish(bal, cible)
+                return (
+                  <tr key={m.id}>
+                    <td>{displayName(m)}</td>
+                    <td>{money(bal)}</td>
+                    <td>{need > 0 ? money(need) : '—'}</td>
+                    {!readOnly && (
+                      <td>
+                        {need > 0 ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={() => onReplenish(m.id, need)}
+                          >
+                            Recompléter {money(need)}
+                          </button>
+                        ) : null}
+                      </td>
                     )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      {!readOnly && (
-      <>
-      <h3 style={{ margin: '0 0 0.75rem', fontSize: '1rem' }}>Deuil</h3>
-      <div className="toolbar" style={{ alignItems: 'end' }}>
-        <div className="field">
-          <label htmlFor="deuil-membre">Membre en deuil</label>
-          <select
-            id="deuil-membre"
-            value={beneficiaryId}
-            onChange={(e) => setBeneficiaryId(e.target.value)}
-          >
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {displayName(m)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="deuil-motif">Motif</label>
-          <select
-            id="deuil-motif"
-            value={reason}
-            onChange={(e) => setReason(e.target.value as DeuilReason)}
-          >
-            {DEUIL_REASONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="deuil-date">Date</label>
-          <input
-            id="deuil-date"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          className="btn btn-gold"
-          onClick={() => {
+      {settings.enableFondAide && !readOnly && (
+        <form
+          className="inline-form"
+          style={{ marginBottom: '1.2rem' }}
+          onSubmit={(e) => {
+            e.preventDefault()
             const err = onRecordDeuil(beneficiaryId, reason, date)
             setError(err)
           }}
         >
-          Enregistrer le deuil
-        </button>
-      </div>
-      {error && (
-        <p style={{ color: 'var(--coral)', marginTop: '0.75rem' }}>{error}</p>
+          <h3 className="integrity-subtitle">Enregistrer un deuil</h3>
+          <label>
+            Bénéficiaire
+            <select
+              value={beneficiaryId}
+              onChange={(e) => setBeneficiaryId(e.target.value)}
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {displayName(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Motif
+            <select
+              value={reason}
+              onChange={(e) => setReason(e.target.value as DeuilReason)}
+            >
+              {DEUIL_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Date
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </label>
+          {error && <p className="saas-error">{error}</p>}
+          <button type="submit" className="btn btn-primary">
+            Prélever {money(deuil)} / membre
+          </button>
+        </form>
       )}
 
-      <h3 style={{ margin: '1.25rem 0 0.75rem', fontSize: '1rem' }}>
-        Naissance
-      </h3>
-      <div className="toolbar" style={{ alignItems: 'end' }}>
-        <div className="field">
-          <label htmlFor="naissance-parent">Parent bénéficiaire</label>
-          <select
-            id="naissance-parent"
-            value={naissanceParentId}
-            onChange={(e) => setNaissanceParentId(e.target.value)}
-          >
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {displayName(m)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="naissance-note">Note (optionnel)</label>
-          <input
-            id="naissance-note"
-            type="text"
-            placeholder="Prénom du bébé…"
-            value={naissanceNote}
-            onChange={(e) => setNaissanceNote(e.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="naissance-date">Date</label>
-          <input
-            id="naissance-date"
-            type="date"
-            value={naissanceDate}
-            onChange={(e) => setNaissanceDate(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          className="btn btn-gold"
-          onClick={() => {
+      {settings.enableNaissance && !readOnly && (
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault()
             const err = onRecordNaissance(
               naissanceParentId,
               naissanceDate,
               naissanceNote,
             )
             setNaissanceError(err)
-            if (!err) setNaissanceNote('')
           }}
         >
-          Enregistrer la naissance
-        </button>
-      </div>
-      {naissanceError && (
-        <p style={{ color: 'var(--coral)', marginTop: '0.75rem' }}>
-          {naissanceError}
-        </p>
-      )}
-      </>
+          <h3 className="integrity-subtitle">Enregistrer une naissance</h3>
+          <label>
+            Parent
+            <select
+              value={naissanceParentId}
+              onChange={(e) => setNaissanceParentId(e.target.value)}
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {displayName(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Date
+            <input
+              type="date"
+              value={naissanceDate}
+              onChange={(e) => setNaissanceDate(e.target.value)}
+            />
+          </label>
+          <label>
+            Note
+            <input
+              value={naissanceNote}
+              onChange={(e) => setNaissanceNote(e.target.value)}
+              placeholder="Prénom…"
+            />
+          </label>
+          {naissanceError && <p className="saas-error">{naissanceError}</p>}
+          <button type="submit" className="btn btn-primary">
+            Don {money(naissance)} / membre
+          </button>
+        </form>
       )}
 
       {aidEvents.length > 0 && (
         <div className="table-wrap cell-grid" style={{ marginTop: '1rem' }}>
-          <table className="grid-table" style={{ minWidth: 620 }}>
+          <h3 className="integrity-subtitle">Historique</h3>
+          <table className="grid-table">
             <thead>
               <tr>
                 <th>Date</th>
                 <th>Type</th>
                 <th>Bénéficiaire</th>
                 <th>Détail</th>
-                <th>Reçu</th>
+                <th>Total</th>
               </tr>
             </thead>
             <tbody>
-              {[...aidEvents].reverse().map((e) => {
-                const m = members.find((x) => x.id === e.beneficiaryId)
+              {aidEvents.map((ev) => {
+                const m = members.find((x) => x.id === ev.beneficiaryId)
                 return (
-                  <tr key={e.id}>
-                    <td>{e.date}</td>
-                    <td>{e.kind === 'naissance' ? 'Naissance' : 'Deuil'}</td>
-                    <td className="name-cell">{m ? displayName(m) : '—'}</td>
-                    <td>{e.reason}</td>
-                    <td>{formatMoney(e.totalReceived)}</td>
+                  <tr key={ev.id}>
+                    <td>{ev.date}</td>
+                    <td>{aidEventKindLabel(ev.kind)}</td>
+                    <td>{m ? displayName(m) : ev.beneficiaryId}</td>
+                    <td>{ev.reason}</td>
+                    <td>{money(ev.totalReceived)}</td>
                   </tr>
                 )
               })}

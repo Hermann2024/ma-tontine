@@ -1,3 +1,4 @@
+import { sanitizeAccessCode } from './bureauAccess'
 import { MEMBER_POSTES, type Member, type MemberPoste } from '../types'
 
 /** Membres fixes de la tontine (noms en majuscules). On peut en ajouter ensuite. */
@@ -21,11 +22,15 @@ export function toMemberName(value: string): string {
   return value.trim().toLocaleUpperCase('fr-FR')
 }
 
-export function normalizePoste(value: unknown): MemberPoste {
-  if (typeof value === 'string' && (MEMBER_POSTES as readonly string[]).includes(value)) {
-    return value as MemberPoste
-  }
-  return 'Membre'
+export function normalizePoste(
+  value: unknown,
+  allowed: readonly string[] = MEMBER_POSTES,
+): MemberPoste {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return allowed.includes('Membre') ? 'Membre' : allowed[0] || 'Membre'
+  if (allowed.includes(raw)) return raw
+  // Conserve un poste historique même s'il n'est plus dans le catalogue
+  return raw
 }
 
 export function emptyProfileFields() {
@@ -40,6 +45,7 @@ export function emptyProfileFields() {
 }
 
 export function normalizeMember(raw: Partial<Member> & { id: string; nom: string }): Member {
+  const accessCode = sanitizeAccessCode(raw.accessCode ?? '')
   return {
     id: raw.id,
     nom: raw.nom,
@@ -51,6 +57,7 @@ export function normalizeMember(raw: Partial<Member> & { id: string; nom: string
     enfants: raw.enfants ?? '',
     mari: raw.mari ?? '',
     telephone: raw.telephone ?? '',
+    accessCode: accessCode.length >= 4 ? accessCode : '',
     createdAt: raw.createdAt ?? new Date().toISOString(),
   }
 }

@@ -125,7 +125,7 @@ export function downloadGroupSituationPdf(params: {
       [
         'Membre',
         'Cotis.',
-        'Pots',
+        'Cotisations',
         'Emprunts',
         'Remb. cap.',
         'Remb. int.',

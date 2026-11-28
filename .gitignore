@@ -13,6 +13,12 @@ dist-ssr
 *.local
 data
 data/*.json
+cloud-backups/
+exports/
+imports/
+.env
+!.env.example
+!.env.production.example
 
 # Editor directories and files
 .vscode/*

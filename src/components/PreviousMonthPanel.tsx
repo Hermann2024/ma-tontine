@@ -5,6 +5,7 @@ import {
   buildPreviousMonthRecap,
   findPreviousSession,
 } from '../lib/previousMonth'
+import { aidEventKindLabel } from '../lib/aidFund'
 import type { AidEvent, Loan, Member, MonthSession } from '../types'
 
 interface Props {
@@ -18,7 +19,8 @@ interface Props {
 function eventLabel(e: AidEvent, members: Member[]): string {
   const m = members.find((x) => x.id === e.beneficiaryId)
   const name = m ? displayName(m) : '—'
-  const kind = e.kind === 'naissance' ? 'Naissance' : `Deuil (${e.reason})`
+  const kind =
+    e.kind === 'deuil' ? `Deuil (${e.reason})` : aidEventKindLabel(e.kind)
   return `${kind} → ${name} : ${formatMoney(e.totalReceived)}`
 }
 
@@ -69,7 +71,7 @@ export function PreviousMonthPanel({
           <h3>Totaux</h3>
           <ul>
             <li>
-              <span>Cotisations (pot)</span>
+              <span>Cotisations</span>
               <strong>{formatMoney(recap.totals.cotisation)}</strong>
             </li>
             <li>
@@ -112,7 +114,7 @@ export function PreviousMonthPanel({
         </div>
 
         <div className="previous-month-block">
-          <h3>Pot &amp; bureau</h3>
+          <h3>Cotisation &amp; bureau</h3>
           <ul>
             <li>
               <span>Postulants</span>

@@ -73,7 +73,7 @@ export function downloadSessionReport(params: {
   )
   y += 6
   doc.text(
-    `Beneficiaires du pot : ${
+    `Beneficiaires de la cotisation : ${
       benefShares.length
         ? formatBeneficiariesLabel(session, members)
         : 'Non designates'
@@ -132,7 +132,7 @@ export function downloadSessionReport(params: {
     head: [
       [
         'Membre',
-        'Pot recu',
+        'Cotisation recue',
         'Cotisation',
         'Repas',
         'Projet',
@@ -225,7 +225,7 @@ export function downloadSessionReport(params: {
     }
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(11)
-    doc.text('Echeanciers des pots', 14, cursorY)
+    doc.text('Echeanciers des cotisations', 14, cursorY)
     cursorY += 4
 
     autoTable(doc, {

@@ -3,11 +3,16 @@ import {
   computeYearEndSettlement,
   formatDateFr,
   formatMoney,
-  round2,
+  loanRulesFromSettings,
 } from '../lib/finance'
 import { downloadGroupSituationPdf } from '../lib/groupSituationPdf'
 import { downloadMemberBilanPdf } from '../lib/memberBilanPdf'
 import { displayName } from '../lib/members'
+import { computeSaverInterestDetails } from '../lib/saverInterestDetail'
+import {
+  downloadMemberSaverInterestPdf,
+  downloadSaverInterestDetailPdf,
+} from '../lib/saverInterestPdf'
 import { downloadSavingsDistributionPdf } from '../lib/savingsDistributionPdf'
 import {
   computeMemberYearReviews,
@@ -15,11 +20,13 @@ import {
 } from '../lib/yearReview'
 import type {
   AidEvent,
+  AssociationSettings,
   Loan,
   Member,
   MonthSession,
   YearEndSettlement,
 } from '../types'
+import { DEFAULT_ASSOCIATION_SETTINGS } from '../types'
 
 interface Props {
   year: number
@@ -29,6 +36,7 @@ interface Props {
   settlements: YearEndSettlement[]
   aidFundBalances: Record<string, number>
   aidEvents: AidEvent[]
+  settings?: AssociationSettings
   onMarkPaid: (year: number, paid: boolean, snapshot: YearEndSettlement) => void
 }
 
@@ -40,6 +48,7 @@ export function YearEndPanel({
   settlements,
   aidFundBalances,
   aidEvents,
+  settings = DEFAULT_ASSOCIATION_SETTINGS,
   onMarkPaid,
 }: Props) {
   const yearsFromData = useMemo(() => {
@@ -55,13 +64,27 @@ export function YearEndPanel({
   }, [sessions, loans, aidEvents, initialYear])
 
   const [year, setYear] = useState(initialYear)
+  const [openDetailId, setOpenDetailId] = useState<string | null>(null)
   const existing = settlements.find((s) => s.year === year)
+  const loanRules = loanRulesFromSettings(settings)
   const settlement = computeYearEndSettlement(
     year,
     members,
     sessions,
     loans,
     existing,
+    loanRules,
+  )
+  const interestReport = useMemo(
+    () =>
+      computeSaverInterestDetails(
+        year,
+        members,
+        sessions,
+        loans,
+        settings,
+      ),
+    [year, members, sessions, loans, settings],
   )
   const reviews = computeMemberYearReviews(
     year,
@@ -71,19 +94,21 @@ export function YearEndPanel({
     aidFundBalances,
     aidEvents,
   )
-  const savers = settlement.lines
-    .filter((l) => l.epargneVersee > 0.009)
-    .sort((a, b) => b.epargneVersee - a.epargneVersee)
-  const totalEpargneForShare = settlement.totalEpargne || 1
-
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
           <h2>Bilan de fin d&apos;année</h2>
           <p>
-            Les intérêts d&apos;emprunts sont partagés entre les épargnants au
-            prorata de leur épargne : chacun récupère son capital + ses intérêts.
+            Détail des intérêts d&apos;épargne selon les règles de l&apos;asso
+            ({settings.loanInterestRate}&nbsp;% /{' '}
+            {settings.loanPeriodMonths}&nbsp;mois
+            {settings.interestAccruesFrom === 'from_borrow'
+              ? ' dès l’emprunt'
+              : ''}
+            ). Un dépôt ne génère des intérêts que s’il finance déjà un emprunt
+            — uniquement sur la part réellement prêtée. PDF téléchargeable pour
+            le groupe ou un membre.
           </p>
         </div>
         <div className="panel-head-actions">
@@ -104,6 +129,21 @@ export function YearEndPanel({
           <button
             type="button"
             className="btn btn-gold"
+            onClick={() =>
+              downloadSaverInterestDetailPdf({
+                year,
+                members,
+                sessions,
+                loans,
+                settings,
+              })
+            }
+          >
+            PDF détail intérêts
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
             onClick={() =>
               downloadSavingsDistributionPdf({ year, members, settlement })
             }
@@ -156,44 +196,140 @@ export function YearEndPanel({
       </div>
 
       <h3 className="integrity-subtitle">Répartition aux épargnants</h3>
-      {savers.length === 0 ? (
+      <p className="previous-month-muted" style={{ marginBottom: '0.8rem' }}>
+        Intérêts redistribués :{' '}
+        <strong>{formatMoney(interestReport.totalInterestToSavers)}</strong>
+        {' · '}
+        capital effectivement prêté :{' '}
+        <strong>{formatMoney(interestReport.totalFundedBySavings)}</strong>
+        . Clique sur un épargnant pour voir le détail dépôt → prêt.
+      </p>
+      {interestReport.details.length === 0 ? (
         <p className="previous-month-muted" style={{ marginBottom: '1.2rem' }}>
           Aucune épargne saisie cette année — renseigne la colonne Épargne dans
           les séances.
         </p>
       ) : (
-        <div className="table-wrap cell-grid" style={{ marginBottom: '1.4rem' }}>
-          <table className="grid-table" style={{ minWidth: 720 }}>
-            <thead>
-              <tr>
-                <th>Épargnant</th>
-                <th>Capital épargne</th>
-                <th>Part</th>
-                <th>Intérêts gagnés</th>
-                <th>Total à recevoir</th>
-              </tr>
-            </thead>
-            <tbody>
-              {savers.map((l) => {
-                const member = members.find((m) => m.id === l.memberId)
-                if (!member) return null
-                const part = round2(
-                  (l.epargneVersee / totalEpargneForShare) * 100,
-                )
-                return (
-                  <tr key={l.memberId}>
-                    <td className="name-cell">{displayName(member)}</td>
-                    <td>{formatMoney(l.epargneVersee)}</td>
-                    <td>{part} %</td>
-                    <td>{formatMoney(l.interetEngendre)}</td>
-                    <td>
-                      <strong>{formatMoney(l.total)}</strong>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div style={{ marginBottom: '1.4rem' }}>
+          <div className="table-wrap cell-grid">
+            <table className="grid-table" style={{ minWidth: 860 }}>
+              <thead>
+                <tr>
+                  <th>Épargnant</th>
+                  <th>Épargne versée</th>
+                  <th>Réellement prêtée</th>
+                  <th>Intérêts gagnés</th>
+                  <th>Total à recevoir</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {interestReport.details.map((d) => {
+                  const open = openDetailId === d.memberId
+                  return (
+                    <tr key={d.memberId}>
+                      <td className="name-cell">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '0.15rem 0.4rem' }}
+                          onClick={() =>
+                            setOpenDetailId(open ? null : d.memberId)
+                          }
+                        >
+                          {open ? '▾' : '▸'} {d.memberName}
+                        </button>
+                      </td>
+                      <td>{formatMoney(d.epargneVersee)}</td>
+                      <td>{formatMoney(d.fundedAmount)}</td>
+                      <td>{formatMoney(d.interetEngendre)}</td>
+                      <td>
+                        <strong>{formatMoney(d.totalARecevoir)}</strong>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            const member = members.find(
+                              (m) => m.id === d.memberId,
+                            )
+                            if (!member) return
+                            downloadMemberSaverInterestPdf({
+                              year,
+                              member,
+                              members,
+                              sessions,
+                              loans,
+                              settings,
+                            })
+                          }}
+                        >
+                          PDF
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {interestReport.details
+            .filter((d) => d.memberId === openDetailId)
+            .map((d) => (
+              <div
+                key={`detail-${d.memberId}`}
+                className="schedule-block"
+                style={{ marginTop: '0.8rem' }}
+              >
+                <div className="schedule-block-head">
+                  <span>Détail {d.memberName}</span>
+                </div>
+                <p className="previous-month-muted">
+                  Dépôts :{' '}
+                  {d.deposits.length === 0
+                    ? '—'
+                    : d.deposits
+                        .map((x) => `${x.label} ${formatMoney(x.amount)}`)
+                        .join(' · ')}
+                </p>
+                <div className="table-wrap cell-grid">
+                  <table className="grid-table" style={{ minWidth: 720 }}>
+                    <thead>
+                      <tr>
+                        <th>Date emprunt</th>
+                        <th>Emprunteur</th>
+                        <th>Prêt</th>
+                        <th>Part prêtée</th>
+                        <th>Intérêts prêt</th>
+                        <th>Intérêts gagnés</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.fundings.length === 0 ? (
+                        <tr>
+                          <td colSpan={6}>Aucun prêt financé par ces dépôts</td>
+                        </tr>
+                      ) : (
+                        d.fundings.map((f, idx) => (
+                          <tr key={`${d.memberId}-${f.borrowDate}-${idx}`}>
+                            <td>{f.borrowLabel}</td>
+                            <td>{f.borrowerName}</td>
+                            <td>{formatMoney(f.loanAmount)}</td>
+                            <td>{formatMoney(f.fundedAmount)}</td>
+                            <td>{formatMoney(f.loanInterest)}</td>
+                            <td>
+                              <strong>{formatMoney(f.shareInterest)}</strong>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
         </div>
       )}
 

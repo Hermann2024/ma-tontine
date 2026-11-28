@@ -15,6 +15,7 @@ import {
 } from '../lib/beneficiaries'
 import {
   accrueLoansToDate,
+  loanRulesFromSettings,
   createSession,
   dedupeSessionsByMonth,
   emptyEntry,
@@ -49,19 +50,30 @@ import {
   stateWeight,
   uid,
 } from '../lib/storage'
+import { getActiveTenantSlug } from '../lib/auth'
+import { generateMonthlyReminders } from '../lib/memberReminders'
+import { generateSessionCloseReports } from '../lib/sessionCloseReport'
+import {
+  EMPTY_REMINDER_ENGINE,
+  runReminderEngine,
+} from '../lib/reminderEngine'
+import { normalizeSettings, settingsFromState } from '../lib/settings'
 import type {
   AidEvent,
   AppState,
+  AssociationSettings,
   DeuilReason,
+  InternalMessage,
   Loan,
   Member,
+  ReminderEngineState,
   MemberEntry,
   MemberPoste,
   MonthSession,
   SessionBureau,
   YearEndSettlement,
 } from '../types'
-import { emptySessionBureau } from '../types'
+import { DEFAULT_ASSOCIATION_SETTINGS, emptySessionBureau } from '../types'
 
 type MemberProfilePatch = {
   nom: string
@@ -73,10 +85,25 @@ type MemberProfilePatch = {
   enfants: string
   mari: string
   telephone: string
+  accessCode?: string
 }
 
 type Action =
-  | { type: 'ADD_MEMBER'; nom: string; prenom: string; poste: MemberPoste }
+  | { type: 'SET_REVISION'; revision: number }
+  | { type: 'UPDATE_SETTINGS'; settings: Partial<AssociationSettings> }
+  | {
+      type: 'ADD_MEMBER'
+      nom: string
+      prenom: string
+      poste: MemberPoste
+      adresse?: string
+      nomPere?: string
+      nomMere?: string
+      enfants?: string
+      mari?: string
+      telephone?: string
+      accessCode?: string
+    }
   | { type: 'UPDATE_MEMBER'; id: string; nom: string; prenom: string; poste: MemberPoste }
   | { type: 'UPDATE_MEMBER_PROFILE'; id: string; data: MemberProfilePatch }
   | { type: 'DELETE_MEMBER'; id: string }
@@ -117,6 +144,12 @@ type Action =
   | { type: 'CLOSE_SESSION'; closedByRole?: string }
   | { type: 'REOPEN_SESSION' }
   | { type: 'SET_RETOUR_EN_CAISSE_USED'; amount: number }
+  | { type: 'GENERATE_MONTHLY_REMINDERS' }
+  | { type: 'RUN_REMINDER_ENGINE'; force?: boolean }
+  | { type: 'MARK_MESSAGE_READ'; id: string }
+  | { type: 'MARK_ALL_MESSAGES_READ'; memberId?: string }
+  | { type: 'DELETE_MESSAGE'; id: string }
+  | { type: 'DELETE_MESSAGES'; memberId?: string }
 
 function todayParts() {
   const now = new Date()
@@ -246,18 +279,69 @@ function migrateState(raw: AppState): AppState {
     ? raw.currentSessionId
     : sessions[sessions.length - 1]?.id ?? null
 
+  const settings = normalizeSettings(raw.settings)
+  const messages: InternalMessage[] = Array.isArray(raw.messages)
+    ? raw.messages.map((m) => ({
+        id: String(m.id),
+        memberId: String(m.memberId),
+        kind:
+          m.kind === 'custom'
+            ? 'custom'
+            : m.kind === 'session_report'
+              ? 'session_report'
+              : 'monthly_reminder',
+        title: String(m.title || ''),
+        body: String(m.body || ''),
+        lines: Array.isArray(m.lines)
+          ? m.lines.map((l) => ({
+              label: String(l.label || ''),
+              amount: Number(l.amount) || 0,
+            }))
+          : [],
+        totalToBring: Number(m.totalToBring) || 0,
+        sessionId: m.sessionId ? String(m.sessionId) : null,
+        year: Number(m.year) || 0,
+        month: Number(m.month) || 0,
+        createdAt: String(m.createdAt || new Date().toISOString()),
+        readAt: m.readAt ? String(m.readAt) : null,
+      }))
+    : []
   return {
     ...raw,
+    revision: Number(raw.revision || 0),
+    settings,
     members,
     yearSettlements: raw.yearSettlements ?? [],
-    aidFundBalances: ensureAidBalances(raw.aidFundBalances, members),
+    aidFundBalances: ensureAidBalances(
+      raw.aidFundBalances,
+      members,
+      settings.fondAideCible,
+    ),
     aidEvents: (raw.aidEvents ?? []).map((e) =>
       normalizeAidEvent(e as Partial<AidEvent> & Record<string, unknown>),
     ),
     sessions,
     currentSessionId,
-    loans: accrueLoansToDate(loans, latestSessionAsOfDate(sessions)),
+    loans: accrueLoansToDate(
+      loans,
+      latestSessionAsOfDate(sessions),
+      loanRulesFromSettings(settings),
+    ),
     retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
+    messages,
+    reminderEngine: normalizeReminderEngine(raw.reminderEngine),
+  }
+}
+
+function normalizeReminderEngine(
+  raw: AppState['reminderEngine'] | undefined,
+): ReminderEngineState {
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_REMINDER_ENGINE }
+  return {
+    lastRunAt: raw.lastRunAt ? String(raw.lastRunAt) : null,
+    lastRunYm: raw.lastRunYm ? String(raw.lastRunYm) : null,
+    lastMemberCount: Number(raw.lastMemberCount) || 0,
+    lastLog: String(raw.lastLog || EMPTY_REMINDER_ENGINE.lastLog),
   }
 }
 
@@ -270,10 +354,17 @@ function buildFreshState(): AppState {
     sessions: [session],
     loans: [],
     yearSettlements: [],
-    aidFundBalances: defaultAidBalances(members),
+    settings: normalizeSettings(undefined),
+    aidFundBalances: defaultAidBalances(
+      members,
+      DEFAULT_ASSOCIATION_SETTINGS.fondAideCible,
+    ),
     aidEvents: [],
     retourEnCaisseBalance: 0,
     currentSessionId: session.id,
+    messages: [],
+    reminderEngine: { ...EMPTY_REMINDER_ENGINE },
+    revision: 0,
   }
 }
 
@@ -315,26 +406,55 @@ function reducer(state: AppState, action: Action): AppState {
     case 'HYDRATE':
       return action.state
 
+    case 'SET_REVISION':
+      if (state.revision === action.revision) return state
+      return { ...state, revision: action.revision }
+
+    case 'UPDATE_SETTINGS':
+      return {
+        ...state,
+        settings: normalizeSettings({
+          ...settingsFromState(state),
+          ...action.settings,
+        }),
+      }
+
     case 'CLOSE_SESSION': {
       const session = currentSession(state)
       if (!session || session.closed) return state
       const stamp = new Date().toISOString()
       const credited = sessionRetourLeftover(session)
+      const closedSession = {
+        ...session,
+        closed: true,
+        closedAt: stamp,
+        closedByRole: action.closedByRole || 'Bureau du jour',
+        retourEnCaisseCredited: credited,
+      }
       const sessions = state.sessions.map((s) =>
-        s.id === session.id
-          ? {
-              ...s,
-              closed: true,
-              closedAt: stamp,
-              closedByRole: action.closedByRole || 'Bureau du jour',
-              retourEnCaisseCredited: credited,
-            }
-          : s,
+        s.id === session.id ? closedSession : s,
+      )
+      const cfg = settingsFromState(state)
+      const messages = generateSessionCloseReports(
+        state.messages ?? [],
+        closedSession,
+        sessions,
+        state.members,
+        state.loans,
+        state.aidFundBalances,
+        cfg,
       )
       return {
         ...state,
         sessions,
+        messages,
         retourEnCaisseBalance: computeRetourEnCaisseBalance(sessions),
+        reminderEngine: {
+          ...(state.reminderEngine ?? EMPTY_REMINDER_ENGINE),
+          lastRunAt: stamp,
+          lastMemberCount: state.members.length,
+          lastLog: `Clôture séance ${session.day}/${session.month}/${session.year} : rapport détaillé envoyé à ${state.members.length} membre(s).`,
+        },
       }
     }
 
@@ -382,12 +502,24 @@ function reducer(state: AppState, action: Action): AppState {
         poste: normalizePoste(action.poste),
         createdAt: new Date().toISOString(),
         ...emptyProfileFields(),
+        adresse: (action.adresse ?? '').trim(),
+        nomPere: toMemberName(action.nomPere ?? ''),
+        nomMere: toMemberName(action.nomMere ?? ''),
+        enfants: (action.enfants ?? '').trim(),
+        mari: toMemberName(action.mari ?? ''),
+        telephone: (action.telephone ?? '').trim(),
+        accessCode: action.accessCode ?? '',
       })
       const members = [...state.members, member]
+      const cible = settingsFromState(state).fondAideCible
       return {
         ...state,
         members,
-        aidFundBalances: ensureAidBalances(state.aidFundBalances, members),
+        aidFundBalances: ensureAidBalances(
+          state.aidFundBalances,
+          members,
+          cible,
+        ),
         sessions: state.sessions.map((s) => syncEntriesWithMembers(s, members)),
       }
     }
@@ -420,6 +552,10 @@ function reducer(state: AppState, action: Action): AppState {
               enfants: action.data.enfants.trim(),
               mari: toMemberName(action.data.mari),
               telephone: action.data.telephone.trim(),
+              accessCode:
+                action.data.accessCode !== undefined
+                  ? action.data.accessCode
+                  : m.accessCode,
             })
           : m,
       )
@@ -433,7 +569,11 @@ function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         members,
-        aidFundBalances: ensureAidBalances(aidFundBalances, members),
+        aidFundBalances: ensureAidBalances(
+          aidFundBalances,
+          members,
+          settingsFromState(state).fondAideCible,
+        ),
         sessions: state.sessions.map((s) => syncEntriesWithMembers(s, members)),
         loans: state.loans.filter((l) => l.memberId !== action.id),
       }
@@ -470,12 +610,14 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'REPLENISH_AID': {
+      const cible = settingsFromState(state).fondAideCible
       return {
         ...state,
         aidFundBalances: replenishAidFund(
-          ensureAidBalances(state.aidFundBalances, state.members),
+          ensureAidBalances(state.aidFundBalances, state.members, cible),
           action.memberId,
           action.amount,
+          cible,
         ),
       }
     }
@@ -500,7 +642,11 @@ function reducer(state: AppState, action: Action): AppState {
           ...state,
           sessions,
           currentSessionId: existing.id,
-          loans: accrueLoansToDate(state.loans, sessionDateIso(current)),
+          loans: accrueLoansToDate(
+            state.loans,
+            sessionDateIso(current),
+            loanRulesFromSettings(settingsFromState(state)),
+          ),
         }
       }
       const session = createSession(
@@ -510,11 +656,29 @@ function reducer(state: AppState, action: Action): AppState {
         state.members,
       )
       const sessions = dedupeSessionsByMonth([...state.sessions, session])
+      const cfg = settingsFromState(state)
+      const loans = accrueLoansToDate(
+        state.loans,
+        sessionDateIso(session),
+        loanRulesFromSettings(cfg),
+      )
+      const messages = cfg.enableMonthlyReminders
+        ? generateMonthlyReminders(
+            state.messages ?? [],
+            session,
+            sessions,
+            state.members,
+            loans,
+            state.aidFundBalances,
+            cfg,
+          )
+        : state.messages ?? []
       return {
         ...state,
         sessions,
         currentSessionId: session.id,
-        loans: accrueLoansToDate(state.loans, sessionDateIso(session)),
+        loans,
+        messages,
       }
     }
 
@@ -547,10 +711,11 @@ function reducer(state: AppState, action: Action): AppState {
     case 'TOGGLE_BENEFICIARY': {
       const session = currentSession(state)
       if (!session) return state
-      const current = normalizeSessionBeneficiaries(session)
+      const maxBenef = settingsFromState(state).maxCotisationBeneficiaries
+      const current = normalizeSessionBeneficiaries(session, maxBenef)
       const isRemoving = current.some((b) => b.memberId === action.memberId)
       // Toujours 0 à l'ajout : les montants se saisissent manuellement (plusieurs postulants)
-      const next = toggleBeneficiaryList(current, action.memberId, 0)
+      const next = toggleBeneficiaryList(current, action.memberId, 0, maxBenef)
       if ('error' in next) {
         console.warn(next.error)
         return state
@@ -640,13 +805,69 @@ function reducer(state: AppState, action: Action): AppState {
 
       const updatedSession = sessions.find((s) => s.id === session.id)!
       let loans = state.loans
+      const settings = settingsFromState(state)
+      const loanRules = {
+        interestRate: settings.loanInterestRate,
+        periodMonths: settings.loanPeriodMonths,
+        interestAccruesFrom: settings.interestAccruesFrom,
+      }
 
       if (action.field === 'emprunt') {
+        let borrowAmount = Math.max(0, action.value)
+        if (settings.loanMaxAmount > 0 && borrowAmount > settings.loanMaxAmount) {
+          borrowAmount = settings.loanMaxAmount
+        }
+        if (settings.loanMaxOpenPerMember > 0 && borrowAmount > 0.009) {
+          const openCount = loans.filter(
+            (l) =>
+              l.memberId === action.memberId &&
+              l.remainingPrincipal > 0.009,
+          ).length
+          const alreadyHasLoanThisSession = loans.some(
+            (l) =>
+              l.memberId === action.memberId &&
+              l.sessionId === updatedSession.id,
+          )
+          if (
+            !alreadyHasLoanThisSession &&
+            openCount >= settings.loanMaxOpenPerMember
+          ) {
+            return state
+          }
+        }
+        if (borrowAmount !== action.value) {
+          const cappedSessions = sessions.map((s) => {
+            if (s.id !== session.id) return s
+            return {
+              ...s,
+              entries: s.entries.map((e) =>
+                e.memberId === action.memberId
+                  ? { ...e, emprunt: borrowAmount }
+                  : e,
+              ),
+            }
+          })
+          const cappedSession = cappedSessions.find((s) => s.id === session.id)!
+          loans = syncBorrowForSession(
+            loans,
+            action.memberId,
+            cappedSession,
+            borrowAmount,
+            loanRules,
+          )
+          loans = accrueLoansToDate(
+            loans,
+            sessionDateIso(cappedSession),
+            loanRules,
+          )
+          return { ...state, sessions: cappedSessions, loans }
+        }
         loans = syncBorrowForSession(
           loans,
           action.memberId,
           updatedSession,
-          action.value,
+          borrowAmount,
+          loanRules,
         )
       }
 
@@ -660,6 +881,19 @@ function reducer(state: AppState, action: Action): AppState {
       }
 
       if (action.field === 'remboursementInteret') {
+        if (
+          !settings.allowInterestWithoutPrincipal &&
+          action.value > 0
+        ) {
+          const memberLoans = loans.filter((l) => l.memberId === action.memberId)
+          const stillOwesCapital = memberLoans.some(
+            (l) => l.remainingPrincipal > 0.009,
+          )
+          if (stillOwesCapital) {
+            // Règle association : pas d'intérêts seuls tant que du capital reste
+            return state
+          }
+        }
         loans = syncInterestRepaymentForSession(
           loans,
           action.memberId,
@@ -668,8 +902,12 @@ function reducer(state: AppState, action: Action): AppState {
         )
       }
 
-      // Recalcule les intérêts cumulés (5 % / 2 mois) jusqu'à la séance
-      loans = accrueLoansToDate(loans, sessionDateIso(updatedSession))
+      // Recalcule les intérêts cumulés (5 % / N mois) jusqu'à la séance
+      loans = accrueLoansToDate(
+        loans,
+        sessionDateIso(updatedSession),
+        loanRules,
+      )
 
       return { ...state, sessions, loans }
     }
@@ -749,6 +987,90 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, currentSessionId: action.id }
     }
 
+    case 'GENERATE_MONTHLY_REMINDERS': {
+      const session = currentSession(state)
+      if (!session) return state
+      const cfg = settingsFromState(state)
+      const messages = generateMonthlyReminders(
+        state.messages ?? [],
+        session,
+        state.sessions,
+        state.members,
+        state.loans,
+        state.aidFundBalances,
+        cfg,
+      )
+      const now = new Date()
+      return {
+        ...state,
+        messages,
+        reminderEngine: {
+          lastRunAt: now.toISOString(),
+          lastRunYm: `${session.year}-${String(session.month).padStart(2, '0')}`,
+          lastMemberCount: state.members.length,
+          lastLog: `Envoi manuel : ${state.members.length} message(s) pour la séance du ${session.day}/${session.month}/${session.year}.`,
+        },
+      }
+    }
+
+    case 'RUN_REMINDER_ENGINE': {
+      const result = runReminderEngine(state, { force: Boolean(action.force) })
+      if (!result.ran) {
+        return {
+          ...state,
+          reminderEngine: {
+            ...(state.reminderEngine ?? EMPTY_REMINDER_ENGINE),
+            lastLog: result.log,
+          },
+        }
+      }
+      return {
+        ...state,
+        sessions: result.sessions,
+        currentSessionId: result.currentSessionId,
+        messages: result.messages,
+        reminderEngine: result.engine,
+      }
+    }
+
+    case 'MARK_MESSAGE_READ': {
+      const now = new Date().toISOString()
+      return {
+        ...state,
+        messages: (state.messages ?? []).map((m) =>
+          m.id === action.id && !m.readAt ? { ...m, readAt: now } : m,
+        ),
+      }
+    }
+
+    case 'MARK_ALL_MESSAGES_READ': {
+      const now = new Date().toISOString()
+      return {
+        ...state,
+        messages: (state.messages ?? []).map((m) => {
+          if (action.memberId && m.memberId !== action.memberId) return m
+          if (m.readAt) return m
+          return { ...m, readAt: now }
+        }),
+      }
+    }
+
+    case 'DELETE_MESSAGE': {
+      return {
+        ...state,
+        messages: (state.messages ?? []).filter((m) => m.id !== action.id),
+      }
+    }
+
+    case 'DELETE_MESSAGES': {
+      return {
+        ...state,
+        messages: (state.messages ?? []).filter((m) =>
+          action.memberId ? m.memberId !== action.memberId : false,
+        ),
+      }
+    }
+
     default:
       return state
   }
@@ -766,6 +1088,7 @@ export function useTontine() {
   const stateRef = useRef(state)
   const saveChain = useRef(Promise.resolve())
   const saveGen = useRef(0)
+  const skipPersist = useRef(false)
 
   stateRef.current = state
 
@@ -777,8 +1100,15 @@ export function useTontine() {
     saveChain.current = saveChain.current
       .catch(() => undefined)
       .then(() => saveState(snapshot, { keepalive }))
-      .then(() => {
+      .then((result) => {
         if (gen !== saveGen.current) return
+        if (
+          result?.revision != null &&
+          result.revision !== stateRef.current.revision
+        ) {
+          skipPersist.current = true
+          dispatch({ type: 'SET_REVISION', revision: result.revision })
+        }
         setSaveError(null)
         setSaveStatus('saved')
       })
@@ -803,12 +1133,19 @@ export function useTontine() {
 
       const serverWeight = stateWeight(saved)
       const mirrorWeight = mirror?.weight ?? 0
+      const serverRev = Number(saved?.revision || 0)
+      const mirrorRev = Number(mirror?.state?.revision || 0)
+      const activeSlug = getActiveTenantSlug()
+      const mirrorSameTenant =
+        !mirror?.tenantSlug || !activeSlug || mirror.tenantSlug === activeSlug
 
-      // Le miroir navigateur est nettement plus riche → proposer restauration
+      // Miroir plus riche ET plus récent que le serveur → proposer restauration
       if (
         mirror &&
+        mirrorSameTenant &&
         mirrorWeight > 1000 &&
-        mirrorWeight > serverWeight * 1.5
+        mirrorWeight > serverWeight * 1.5 &&
+        mirrorRev > serverRev
       ) {
         const ok = confirm(
           `Une copie locale plus complète a été trouvée dans ce navigateur (${mirrorWeight} vs ${serverWeight}).\n\nRestaurer cette copie pour ne pas perdre tes données ?`,
@@ -852,14 +1189,37 @@ export function useTontine() {
       }
       hydrated.current = true
       setReady(true)
+      // Moteur batch : en début de mois, analyser chaque membre et envoyer les rappels
+      queueMicrotask(() => {
+        if (!cancelled) dispatch({ type: 'RUN_REMINDER_ENGINE', force: false })
+      })
     })()
     return () => {
       cancelled = true
     }
   }, [])
 
+  // Relance le moteur à minuit / au retour sur l'app (onglet visible)
+  useEffect(() => {
+    if (!ready) return
+    const tick = () => dispatch({ type: 'RUN_REMINDER_ENGINE', force: false })
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    const id = window.setInterval(tick, 60 * 60 * 1000)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.clearInterval(id)
+    }
+  }, [ready])
+
   useEffect(() => {
     if (!hydrated.current) return
+    if (skipPersist.current) {
+      skipPersist.current = false
+      return
+    }
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null

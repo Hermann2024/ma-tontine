@@ -1,5 +1,7 @@
 import {
   MONTHS_FR,
+  DEFAULT_ASSOCIATION_SETTINGS,
+  type AssociationSettings,
   type Loan,
   type Member,
   type MonthSession,
@@ -10,6 +12,7 @@ import {
   normalizeSessionBeneficiaries,
 } from './beneficiaries'
 import {
+  computeYearEndSettlement,
   interestRemainingOnPeriod,
   outstandingLoans,
   round2,
@@ -344,7 +347,7 @@ export function computeYearPotSchedules(
   sessions: MonthSession[],
   members: Member[],
   year: number,
-  asOfMonth = 1,
+  asOfMonth = 12,
 ): PotSchedule[] {
   const yearSessions = [...sessions.filter((s) => s.year === year)].sort(
     sessionOrder,
@@ -450,7 +453,41 @@ export interface MemberPotRecap {
   aRamenerCotisation: number
   aRamenerEmprunt: number
   aRamenerInterets: number
+  /** Reste projet (cible annuelle − déjà versé) */
+  aRamenerProjet: number
   aRamenerTotal: number
+  /** Cible projet annuelle (60 €) */
+  projetCible: number
+  /** Projet déjà versé jan → mois de référence */
+  projetVerse: number
+  /** Projet restant à donner */
+  projetReste: number
+  /** Capital épargne versé sur l'année */
+  epargneCapital: number
+  /**
+   * Intérêts d'épargne : 5 % / N mois sur la part du dépôt déjà versée
+   * et effectivement prêtée (matching chronologique dépôt → emprunt).
+   */
+  epargneInterets: number
+  /** Capital épargne + intérêts à recevoir */
+  epargneTotalARecevoir: number
+  /** Part de l'épargne dans le total des épargnants (0–100) */
+  epargnePartPct: number
+  /** Dépôts d'épargne mois par mois (pour le suivi) */
+  epargneDepots: { month: number; label: string; amount: number }[]
+  /** Mouvements emprunt / remboursement / intérêts, mois par mois */
+  loanEvents: MemberLoanEvent[]
+}
+
+/** Ligne de détail emprunt pour transparence (mois + type + montant). */
+export interface MemberLoanEvent {
+  month: number
+  day: number
+  /** Ex. « 15 Avril » */
+  label: string
+  kind: 'emprunt' | 'remboursement' | 'interets'
+  kindLabel: string
+  amount: number
 }
 
 function loanFiguresForMember(loans: Loan[], memberId: string) {
@@ -475,13 +512,70 @@ function loanFiguresForMember(loans: Loan[], memberId: string) {
   }
 }
 
+/**
+ * Historique lisible des mouvements d'emprunt d'un membre sur l'année :
+ * mois d'emprunt, mois de remboursement capital, mois de paiement des intérêts.
+ */
+export function memberLoanEventsForYear(
+  sessions: MonthSession[],
+  year: number,
+  memberId: string,
+): MemberLoanEvent[] {
+  const events: MemberLoanEvent[] = []
+  const yearSessions = [...sessions.filter((s) => s.year === year)].sort(
+    sessionOrder,
+  )
+
+  for (const session of yearSessions) {
+    const entry = session.entries.find((e) => e.memberId === memberId)
+    if (!entry) continue
+    const label = `${session.day} ${MONTHS_FR[session.month - 1]}`
+
+    if ((entry.emprunt || 0) > 0.009) {
+      events.push({
+        month: session.month,
+        day: session.day,
+        label,
+        kind: 'emprunt',
+        kindLabel: 'Emprunt',
+        amount: round2(entry.emprunt),
+      })
+    }
+    if ((entry.remboursement || 0) > 0.009) {
+      events.push({
+        month: session.month,
+        day: session.day,
+        label,
+        kind: 'remboursement',
+        kindLabel: 'Remboursement capital',
+        amount: round2(entry.remboursement),
+      })
+    }
+    if ((entry.remboursementInteret || 0) > 0.009) {
+      events.push({
+        month: session.month,
+        day: session.day,
+        label,
+        kind: 'interets',
+        kindLabel: 'Intérêts payés',
+        amount: round2(entry.remboursementInteret),
+      })
+    }
+  }
+
+  return events
+}
+
 export function computeMemberPotRecaps(
   sessions: MonthSession[],
   members: Member[],
   year: number,
   asOfMonth: number,
   loans: Loan[],
+  settings: AssociationSettings = DEFAULT_ASSOCIATION_SETTINGS,
 ): MemberPotRecap[] {
+  const yearMonths = Math.max(1, settings.sessionsPerYear || 12)
+  const projetAnnuel = settings.enableProjet ? settings.projetAnnuel : 0
   const schedules = computeYearPotSchedules(
     sessions,
     members,
@@ -494,6 +588,25 @@ export function computeMemberPotRecaps(
     list.push(s)
     byMember.set(s.memberId, list)
   }
+
+  // Pool = intérêts emprunts (5 % / N mois dès emprunt) → parts des dépôts
+  // réellement prêtés (dépôts segmentés mois par mois, pas le cumul annuel).
+  const settlement = computeYearEndSettlement(
+    year,
+    members,
+    sessions,
+    loans,
+    undefined,
+    {
+      interestRate: settings.loanInterestRate,
+      periodMonths: settings.loanPeriodMonths,
+      interestAccruesFrom: settings.interestAccruesFrom,
+    },
+  )
+  const epargneByMember = new Map(
+    settlement.lines.map((l) => [l.memberId, l]),
+  )
+  const totalEpargne = settlement.totalEpargne
 
   return members
     .map((member) => {
@@ -523,7 +636,7 @@ export function computeMemberPotRecaps(
         Math.max(0, potAmountTotal - cotisationsJanToAsOf),
       )
       const remainingMonths =
-        remainingToPay > 0.009 ? Math.max(0, 12 - asOfMonth) : 0
+        remainingToPay > 0.009 ? Math.max(0, yearMonths - asOfMonth) : 0
       const nextInstallment =
         remainingMonths > 0
           ? round2(remainingToPay / remainingMonths)
@@ -539,12 +652,52 @@ export function computeMemberPotRecaps(
       }
 
       const loanFigs = loanFiguresForMember(loans, member.id)
+      const projetCible = projetAnnuel
+      const projetVerse = round2(
+        sessions
+          .filter(
+            (s) =>
+              s.year === year && s.month >= 1 && s.month <= asOfMonth,
+          )
+          .reduce((sum, s) => {
+            const entry = s.entries.find((e) => e.memberId === member.id)
+            return sum + (entry?.projet || 0)
+          }, 0),
+      )
+      const projetReste = round2(Math.max(0, projetCible - projetVerse))
+
       const aRamenerCotisation = remainingToPay
       const aRamenerEmprunt = loanFigs.empruntTotal
       const aRamenerInterets = loanFigs.interetsDus
+      // Projet suivi à part — non inclus dans le décompte « à ramener »
+      const aRamenerProjet = projetReste
       const aRamenerTotal = round2(
         aRamenerCotisation + aRamenerEmprunt + aRamenerInterets,
       )
+      const loanEvents = memberLoanEventsForYear(sessions, year, member.id)
+
+      const epargneLine = epargneByMember.get(member.id)
+      const epargneCapital = round2(epargneLine?.epargneVersee ?? 0)
+      const epargneInterets = round2(epargneLine?.interetEngendre ?? 0)
+      const epargneTotalARecevoir = round2(epargneLine?.total ?? 0)
+      const epargnePartPct =
+        totalEpargne > 0.009 && epargneCapital > 0.009
+          ? round2((epargneCapital / totalEpargne) * 100)
+          : 0
+      const epargneDepots = sessions
+        .filter((s) => s.year === year)
+        .sort((a, b) => a.month - b.month || a.day - b.day)
+        .map((s) => {
+          const amount = round2(
+            s.entries.find((e) => e.memberId === member.id)?.epargne || 0,
+          )
+          return {
+            month: s.month,
+            label: MONTHS_FR[s.month - 1] ?? String(s.month),
+            amount,
+          }
+        })
+        .filter((d) => d.amount > 0.009)
 
       return {
         memberId: member.id,
@@ -568,7 +721,17 @@ export function computeMemberPotRecaps(
         aRamenerCotisation,
         aRamenerEmprunt,
         aRamenerInterets,
+        aRamenerProjet,
         aRamenerTotal,
+        projetCible,
+        projetVerse,
+        projetReste,
+        epargneCapital,
+        epargneInterets,
+        epargneTotalARecevoir,
+        epargnePartPct,
+        epargneDepots,
+        loanEvents,
       }
     })
     .sort((a, b) => {

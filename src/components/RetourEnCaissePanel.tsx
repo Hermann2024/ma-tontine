@@ -32,7 +32,7 @@ export function RetourEnCaissePanel({
         <div>
           <h2>Retour en caisse</h2>
           <p>
-            Reliquat du pot non pris par les postulants. Le solde reste disponible
+            Reliquat de cotisation non pris par les postulants. Le solde reste disponible
             pour le mois suivant ou les mois d&apos;après.
           </p>
         </div>
@@ -65,7 +65,7 @@ export function RetourEnCaissePanel({
         <div className="toolbar" style={{ marginBottom: '1rem' }}>
           <div className="field">
             <label htmlFor="retour-prelever">
-              Prélever sur le retour en caisse (ajoute au pot)
+              Prélever sur le retour en caisse (ajoute à la cotisation)
             </label>
             <input
               id="retour-prelever"

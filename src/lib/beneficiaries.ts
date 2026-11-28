@@ -1,5 +1,5 @@
 import {
-  MAX_POT_BENEFICIARIES,
+  MAX_COTISATION_BENEFICIARIES,
   type MonthSession,
   type PotBeneficiary,
 } from '../types'
@@ -9,11 +9,12 @@ import type { Member } from '../types'
 
 export function normalizeSessionBeneficiaries(
   session: MonthSession,
+  maxBeneficiaries = MAX_COTISATION_BENEFICIARIES,
 ): PotBeneficiary[] {
   if (Array.isArray(session.beneficiaries) && session.beneficiaries.length > 0) {
     return session.beneficiaries
       .filter((b) => b?.memberId)
-      .slice(0, MAX_POT_BENEFICIARIES)
+      .slice(0, Math.max(1, maxBeneficiaries))
       .map((b) => ({
         memberId: String(b.memberId),
         amount: round2(Number(b.amount) || 0),
@@ -21,8 +22,7 @@ export function normalizeSessionBeneficiaries(
   }
 
   // Ancien format (1 seul bénéficiaire) : on le garde postulant,
-  // mais SANS lui attribuer automatiquement le pot (= ses cotisations).
-  // Le pot = somme de TOUTES les cotisations ; les parts se saisissent à part.
+  // sans lui attribuer automatiquement toute la cotisation collective.
   if (session.beneficiaryId) {
     return [{ memberId: session.beneficiaryId, amount: 0 }]
   }
@@ -120,14 +120,16 @@ export function toggleBeneficiaryList(
   current: PotBeneficiary[],
   memberId: string,
   defaultAmount = 0,
+  maxBeneficiaries = MAX_COTISATION_BENEFICIARIES,
 ): PotBeneficiary[] | { error: string } {
   const existing = current.find((b) => b.memberId === memberId)
   if (existing) {
     return current.filter((b) => b.memberId !== memberId)
   }
-  if (current.length >= MAX_POT_BENEFICIARIES) {
+  const max = Math.max(1, maxBeneficiaries)
+  if (current.length >= max) {
     return {
-      error: `Maximum ${MAX_POT_BENEFICIARIES} bénéficiaires par mois.`,
+      error: `Maximum ${max} postulants par séance.`,
     }
   }
   return [...current, { memberId, amount: round2(defaultAmount) }]

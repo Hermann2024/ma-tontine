@@ -1,0 +1,11 @@
+# Domaine gratuit (sslip.io) — pas de frais registrar
+djangui.141.94.95.19.sslip.io, 141.94.95.19.sslip.io {
+	encode gzip
+	reverse_proxy ma-tontine:3000
+}
+
+# Accès direct IP (HTTP)
+http://141.94.95.19 {
+	encode gzip
+	reverse_proxy ma-tontine:3000
+}

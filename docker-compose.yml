@@ -4,10 +4,26 @@ services:
     container_name: ma-tontine
     ports:
       - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
     volumes:
-      # Données sur le PC / OneDrive (historique de versions inclus)
+      # Données locales (persistantes)
       - ./data:/data
+      # Copie cloud hebdo → dossier sync Drive / OneDrive / local
+      - ${CLOUD_BACKUP_HOST_DIR:-./cloud-backups}:/cloud-backup
     environment:
       DATA_DIR: /data
       PORT: 3000
+      CLOUD_BACKUP_ENABLED: ${CLOUD_BACKUP_ENABLED:-true}
+      CLOUD_BACKUP_INTERVAL_DAYS: ${CLOUD_BACKUP_INTERVAL_DAYS:-7}
+      CLOUD_BACKUP_DIR: ${CLOUD_BACKUP_DIR:-/cloud-backup}
+      CLOUD_BACKUP_MAIL_ENABLED: ${CLOUD_BACKUP_MAIL_ENABLED:-false}
+      CLOUD_BACKUP_MAIL_TO: ${CLOUD_BACKUP_MAIL_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     restart: unless-stopped

@@ -57,26 +57,26 @@ export function runIntegrityChecks(
   const potDelta = round2(Math.abs(potTotal - expectedPot))
   checks.push({
     id: 'pot-equals-cotisations',
-    label: 'Pot = cotisations + retour prélevé',
+    label: 'Cotisation = versements + retour prélevé',
     level: potDelta < 0.02 ? 'ok' : 'warn',
     detail:
       potDelta < 0.02
-        ? `Pot cohérent : ${potTotal.toFixed(2)} €`
-        : `Écart ${potDelta.toFixed(2)} € sur le pot`,
+        ? `Cotisation cohérente : ${potTotal.toFixed(2)} €`
+        : `Écart ${potDelta.toFixed(2)} € sur la cotisation`,
     blocking: false,
   })
 
-  // Σ souhaits ≤ pot (sinon couvrir via retour en caisse des mois précédents)
+  // Σ souhaits ≤ cotisation (sinon couvrir via retour en caisse des mois précédents)
   const coverPlan = computeRetourCoverPlan(state.sessions, session)
   checks.push({
     id: 'wishes-within-pot',
-    label: 'Souhaits ≤ pot (+ retour en caisse)',
+    label: 'Souhaits ≤ cotisation (+ retour en caisse)',
     level: share.overAllocated ? 'warn' : 'ok',
     detail: share.overAllocated
       ? coverPlan.fullyCoverable
         ? `Dépassement de ${coverPlan.deficit.toFixed(2)} € — couvrable par le retour en caisse`
         : `Dépassement de ${coverPlan.deficit.toFixed(2)} € — retour dispo ${coverPlan.available.toFixed(2)} € (manque ${coverPlan.uncovered.toFixed(2)} €)`
-      : `Dons ${share.allocated.toFixed(2)} € / pot ${share.potTotal.toFixed(2)} €` +
+      : `Parts ${share.allocated.toFixed(2)} € / cotisation ${share.potTotal.toFixed(2)} €` +
         ((session.retourEnCaisseUsed || 0) > 0.009
           ? ` (dont retour ${Number(session.retourEnCaisseUsed).toFixed(2)} €)`
           : ''),

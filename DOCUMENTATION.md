@@ -18,6 +18,8 @@ Tout l’état de l’association (membres, séances, emprunts, fond d’aide, b
 
 **Anti-écrasement :** chaque écriture crée une copie dans `/data/backups/`. Une sauvegarde trop « vide » par rapport aux données déjà présentes est **refusée**. Boutons **Exporter / Importer sauvegarde** dans l’en-tête pour garder une copie JSON sur ton PC.
 
+**Sauvegarde cloud hebdo :** en plus de Docker, le serveur peut copier le JSON vers un dossier synchronisé (Drive / OneDrive via `CLOUD_BACKUP_HOST_DIR`) et/ou l’envoyer par e-mail (SMTP). Config : `.env.example`. Bouton **Sauvegarde cloud** = envoi forcé. Planificateur : contrôle toutes les heures, envoi si ≥ `CLOUD_BACKUP_INTERVAL_DAYS` (défaut 7).
+
 ---
 
 ## 2. Concepts métier
@@ -157,11 +159,11 @@ Bilan annuel par membre : cotisations, emprunts, remboursements, pots reçus, **
 
 ## 5. Emprunts (détail)
 
-Les intérêts sont **calendaires au mois** (le jour n’importe pas) : à partir du **mois** d’emprunt, **tous les 2 mois**, tant qu’il reste du capital, on ajoute **5 %** du capital restant. Ex. emprunt en juillet → intérêts en juillet, septembre, novembre… Les intérêts **se cumulent** si aucun remboursement d’intérêt n’est fait. Le capital et les intérêts se remboursent dans deux colonnes séparées.
+Les intérêts sont **calendaires au mois** (le jour n’importe pas) : à partir du **mois** d’emprunt, **tous les 2 mois**, tant qu’il reste du capital, on ajoute **5 %** du **montant emprunté** (capital initial). Ex. emprunt en juillet → intérêts en juillet, septembre, novembre… Les intérêts **se cumulent** si aucun remboursement d’intérêt n’est fait. Le capital et les intérêts se remboursent dans deux colonnes séparées.
 
 | Paramètre | Valeur |
 |-----------|--------|
-| Taux | **5 %** du capital restant |
+| Taux | **5 %** du montant emprunté |
 | Période | **2 mois** |
 | Capital et intérêts | **Séparés** (deux colonnes / deux types de paiement) |
 
@@ -223,8 +225,8 @@ Plusieurs pots : cotisations en **cascade** (du plus ancien au plus récent), sa
 Pour une année donnée :
 
 1. **Épargne versée** = somme de la colonne **Épargne** de chaque membre sur l’année.
-2. **Pool d’intérêts** = intérêts d’emprunts collectés sur l’année (5 % du capital restant par période de **2 mois**).
-3. Les intérêts sont répartis **au prorata** de l’épargne de chacun.
+2. **Matching dépôt → emprunt** : un dépôt ne finance que les emprunts du **même mois ou après** (FIFO). La part non couverte par l’épargne vient de la caisse.
+3. **Intérêts** = **5 %** du montant emprunté, tous les **2 mois**, uniquement sur la part financée par l’épargne — donc un dépôt commence à produire seulement quand il est prêté.
 4. **Total** = épargne + intérêts — versé aux membres (épargnants) en fin d’année.
 5. **À ramener en décembre** par membre = cotisation restante (échéancier) + capital emprunts + intérêts dus — exportable en PDF.
 6. On peut marquer le bilan comme **versé**.

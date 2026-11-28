@@ -15,6 +15,7 @@ import {
 import {
   computeYearEndSettlement,
   interestRemainingOnPeriod,
+  loanRulesFromSettings,
   normalizeLoan,
   outstandingLoans,
   round2,
@@ -84,11 +85,15 @@ export function computeMemberMonthSituations(
   aidFundBalances: Record<string, number>,
 ): MemberMonthSituation[] {
   const balances = ensureAidBalances(aidFundBalances, members)
+  // Situation année = jan → dernier mois saisi (ex. novembre), pas la seule séance ouverte
+  const asOfMonth = sessions
+    .filter((s) => s.year === session.year)
+    .reduce((max, s) => Math.max(max, s.month), session.month)
   const schedules = computeYearPotSchedules(
     sessions,
     members,
     session.year,
-    session.month,
+    asOfMonth,
   )
 
   return members.map((m) => {
@@ -186,6 +191,8 @@ export function computeYearReadiness(
     members,
     sessions,
     loans,
+    undefined,
+    loanRulesFromSettings(),
   )
 
   const current =
@@ -216,7 +223,7 @@ export function computeYearReadiness(
     issues.push({
       id: `over-${o.label}`,
       level: 'danger',
-      title: `Pot trop attribué — ${o.label}`,
+      title: `Cotisation trop attribuée — ${o.label}`,
       detail: `Déficit ${o.deficit.toFixed(2)} € — couvrir avec le retour en caisse ou réduire les souhaits`,
     })
   }

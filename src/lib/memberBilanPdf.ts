@@ -48,7 +48,7 @@ export function downloadMemberBilanPdf(params: {
       ['Remboursements capital', money(review.remboursement)],
       ['Remboursements intérêts', money(review.remboursementInteret)],
       [
-        `Pots reçus (${review.potsCount})`,
+        `Cotisations reçues (${review.potsCount})`,
         money(review.potsRecus),
       ],
       ['Épargne versée', money(review.epargne)],

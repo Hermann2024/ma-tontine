@@ -10,6 +10,7 @@ import { beneficiaryAmount, isSessionBeneficiary } from './beneficiaries'
 import {
   computeYearEndSettlement,
   interestRemainingOnPeriod,
+  loanRulesFromSettings,
   outstandingLoans,
   round2,
 } from './finance'
@@ -77,7 +78,14 @@ export function computeMemberYearReviews(
   asOfMonth = latestSessionMonth(sessions, year),
 ): MemberYearReview[] {
   const balances = ensureAidBalances(aidFundBalances, members)
-  const settlement = computeYearEndSettlement(year, members, sessions, loans)
+  const settlement = computeYearEndSettlement(
+    year,
+    members,
+    sessions,
+    loans,
+    undefined,
+    loanRulesFromSettings(),
+  )
   const interestByMember = new Map(
     settlement.lines.map((l) => [l.memberId, l.interetEngendre]),
   )

@@ -1,3 +1,4 @@
+/** Postes proposés par défaut (personnalisables dans Paramètres) */
 export const MEMBER_POSTES = [
   'Président',
   'Vice-président',
@@ -7,7 +8,8 @@ export const MEMBER_POSTES = [
   'Membre',
 ] as const
 
-export type MemberPoste = (typeof MEMBER_POSTES)[number]
+/** Libellé de poste libre (catalogue réglable par association) */
+export type MemberPoste = string
 
 export interface Member {
   id: string
@@ -20,6 +22,11 @@ export interface Member {
   enfants: string
   mari: string
   telephone: string
+  /**
+   * Code d'accès au compte / fiche du membre (4–12 car.).
+   * Le code bureau reste le maître et ouvre tous les comptes.
+   */
+  accessCode: string
   createdAt: string
 }
 
@@ -43,7 +50,10 @@ export interface YearEndLine {
   memberId: string
   /** Somme des épargnes sur l'année */
   epargneVersee: number
-  /** Part des intérêts d'emprunts (5 % / 2 mois) au prorata de l'épargne */
+  /**
+   * Intérêts gagnés : 5 % / 2 mois uniquement sur la part d'épargne
+   * effectivement prêtée (matching dépôt → emprunt dans le temps).
+   */
   interetEngendre: number
   /** Épargne + intérêts — versé au membre en fin d'année */
   total: number
@@ -111,8 +121,10 @@ export interface MonthSession {
   retourEnCaisseUsed?: number
 }
 
-/** Nombre max de postulants au pot par réunion */
-export const MAX_POT_BENEFICIARIES = 6
+/** Nombre max de postulants à la cotisation par réunion (défaut) */
+export const MAX_COTISATION_BENEFICIARIES = 6
+/** @deprecated alias — préférer MAX_COTISATION_BENEFICIARIES */
+export const MAX_POT_BENEFICIARIES = MAX_COTISATION_BENEFICIARIES
 
 export type LoanStatus = 'actif' | 'rembourse'
 
@@ -139,14 +151,16 @@ export interface Loan {
   originalAmount: number
   remainingPrincipal: number
   interestRate: number
+  /** Période d'intérêts en mois (figée à la création, défaut settings) */
+  periodMonths?: number
   borrowDate: string
   dueDate: string
   status: LoanStatus
   payments: LoanPayment[]
   repaidAt?: string
   /**
-   * Intérêts cumulés générés : 5 % du capital restant à chaque période
-   * de 2 mois depuis la date d'emprunt (tant que le capital n'est pas soldé).
+   * Intérêts cumulés générés selon le taux et la période de l'emprunt,
+   * tant que le capital n'est pas soldé.
    */
   currentPeriodInterest: number
   /** Total des intérêts déjà versés */
@@ -162,22 +176,142 @@ export const DEUIL_REASONS = [
 
 export type DeuilReason = (typeof DEUIL_REASONS)[number]
 
-/** Occasions ponctuelles (hors tableau mensuel) */
-export type AidEventKind = 'deuil' | 'naissance'
+/** Occasions ponctuelles enregistrées (historique) */
+export type AidEventKind = 'deuil' | 'naissance' | string
 
-/** Deuil (fond d'aide) ou naissance (don cash 10 € / membre) */
+export const AID_EVENT_KIND_LABELS: Record<string, string> = {
+  deuil: 'Deuil',
+  naissance: 'Naissance',
+  mariage: 'Mariage',
+  anniversaire: 'Anniversaire',
+  voyage: 'Voyage',
+  evenement_special: 'Événement spécial',
+  deces_parents: 'Décès parents',
+  deces_conjoint: 'Décès conjoint',
+  deces_grands_parents: 'Décès grands-parents',
+}
+
+/** Deuil (fond d'aide) ou naissance / occasion (don cash) */
 export interface AidEvent {
   id: string
   kind: AidEventKind
   date: string
   year: number
   beneficiaryId: string
-  /** Motif deuil, ou note naissance (ex. prénom) */
+  /** Motif deuil, ou note d'occasion */
   reason: string
   amountPerMember: number
   /** Total reçu par le bénéficiaire */
   totalReceived: number
   contributorIds: string[]
+}
+
+/**
+ * Type d'événement paramétrable par association
+ * (catalogue dans Paramètres — chaque réunion règle les montants à sa guise).
+ */
+export interface OccasionTypeConfig {
+  id: string
+  label: string
+  /** Montant demandé / membre pour cet événement */
+  amountPerMember: number
+  enabled: boolean
+}
+
+/** Règles métier paramétrables par association (tenant). */
+export interface AssociationSettings {
+  associationName: string
+  currency: string
+  /** Nombre de mois / séances dans l'année de tontine (souvent 12) */
+  sessionsPerYear: number
+  /** Jour de réunion par défaut (1–28) */
+  defaultSessionDay: number
+  /** Montant repas suggéré à la saisie (0 = libre) */
+  defaultRepas: number
+
+  /** Taux d'intérêt par période (ex. 0.05 = 5 %) */
+  loanInterestRate: number
+  /** Durée d'une période d'intérêts en mois (ex. 2) */
+  loanPeriodMonths: number
+  /**
+   * after_period = 1ʳᵉ échéance à emprunt + N mois
+   * from_borrow = intérêts dès le mois d'emprunt
+   */
+  interestAccruesFrom: 'after_period' | 'from_borrow'
+  /** Autoriser le paiement des intérêts sans solder tout le capital */
+  allowInterestWithoutPrincipal: boolean
+  enableEmprunts: boolean
+
+  enableEpargne: boolean
+  enableProjet: boolean
+  projetAnnuel: number
+
+  enableFondAide: boolean
+  fondAideCible: number
+  fondAideDeuil: number
+  enableNaissance: boolean
+  naissanceDon: number
+  /**
+   * Catalogue d'événements (mariage, décès, voyage…) :
+   * montants et activation propres à chaque association.
+   */
+  occasionTypes: OccasionTypeConfig[]
+
+  /** Max de postulants à la cotisation collective par séance */
+  maxCotisationBeneficiaries: number
+  /** Afficher le bouton « partage égal » */
+  enableEqualCotisationShare: boolean
+
+  enableRepas: boolean
+  enableFondDeCaisse: boolean
+  defaultFondDeCaisse: number
+  defaultEpargne: number
+
+  /** Postes disponibles pour les fiches membres */
+  memberPostes: string[]
+
+  /** 0 = pas de plafond */
+  loanMaxAmount: number
+  /** Emprunts ouverts max / membre (0 = illimité) */
+  loanMaxOpenPerMember: number
+
+  /** Générer automatiquement un rappel « à apporter » chaque mois */
+  enableMonthlyReminders: boolean
+  /** Jour du mois où le moteur batch envoie les rappels (1 = début de mois) */
+  reminderRunOnDay: number
+
+  /**
+   * Code d'accès à la vue Bureau (vue d'ensemble).
+   * Requis quand un adhérent veut quitter sa vue membre.
+   */
+  bureauAccessCode: string
+}
+
+/** État du moteur batch de rappels mensuels */
+export interface ReminderEngineState {
+  lastRunAt: string | null
+  /** Clé YYYY-MM du dernier envoi */
+  lastRunYm: string | null
+  lastMemberCount: number
+  lastLog: string
+}
+
+/** Message interne (rappel mensuel ou note) visible dans l'app / PWA */
+export interface InternalMessage {
+  id: string
+  /** Destinataire (membre de l'association) */
+  memberId: string
+  kind: 'monthly_reminder' | 'session_report' | 'custom'
+  title: string
+  body: string
+  /** Lignes détaillées « à apporter » */
+  lines: { label: string; amount: number }[]
+  totalToBring: number
+  sessionId: string | null
+  year: number
+  month: number
+  createdAt: string
+  readAt?: string | null
 }
 
 export interface AppState {
@@ -194,8 +328,20 @@ export interface AppState {
    */
   retourEnCaisseBalance: number
   currentSessionId: string | null
+  /** Boîte de messages internes (rappels mensuels, etc.) */
+  messages: InternalMessage[]
+  /** Journal du moteur batch (début de mois) */
+  reminderEngine?: ReminderEngineState
+  /**
+   * Compteur monotone géré par le serveur.
+   * Empêche un onglet / miroir obsolète d'écraser une sauvegarde plus récente.
+   */
+  revision?: number
+  /** Règles de l'association (taux, période, fond d'aide, etc.) */
+  settings?: AssociationSettings
 }
 
+/** Défauts historiques Amis Solidaires */
 export const INTEREST_RATE = 0.05
 export const LOAN_DURATION_MONTHS = 2
 /** Fond d'aide nominal par membre */
@@ -204,6 +350,64 @@ export const FOND_AIDE_CIBLE = 200
 export const FOND_AIDE_DEUIL = 70
 /** Don naissance par chaque autre membre */
 export const NAISSANCE_DON = 10
+/** Cotisation projet annuelle par membre (souvent 5 € / mois) */
+export const PROJET_ANNUEL = 60
+
+/** Catalogue d'événements proposé par défaut (modifiable dans Paramètres) */
+export const DEFAULT_OCCASION_TYPES: OccasionTypeConfig[] = [
+  { id: 'deces_parents', label: 'Décès parents', amountPerMember: 70, enabled: true },
+  { id: 'deces_conjoint', label: 'Décès conjoint', amountPerMember: 70, enabled: true },
+  {
+    id: 'deces_grands_parents',
+    label: 'Décès grands-parents',
+    amountPerMember: 70,
+    enabled: true,
+  },
+  { id: 'naissance', label: 'Naissance', amountPerMember: 10, enabled: true },
+  { id: 'mariage', label: 'Mariage', amountPerMember: 10, enabled: true },
+  { id: 'anniversaire', label: 'Anniversaire', amountPerMember: 10, enabled: true },
+  { id: 'voyage', label: 'Voyage', amountPerMember: 10, enabled: true },
+  {
+    id: 'evenement_special',
+    label: 'Événement spécial',
+    amountPerMember: 10,
+    enabled: true,
+  },
+]
+
+export const DEFAULT_ASSOCIATION_SETTINGS: AssociationSettings = {
+  associationName: 'Amis Solidaires',
+  currency: 'EUR',
+  sessionsPerYear: 12,
+  defaultSessionDay: 15,
+  defaultRepas: 10,
+  loanInterestRate: INTEREST_RATE,
+  loanPeriodMonths: LOAN_DURATION_MONTHS,
+  interestAccruesFrom: 'from_borrow',
+  allowInterestWithoutPrincipal: true,
+  enableEmprunts: true,
+  enableEpargne: true,
+  enableProjet: true,
+  projetAnnuel: PROJET_ANNUEL,
+  enableFondAide: true,
+  fondAideCible: FOND_AIDE_CIBLE,
+  fondAideDeuil: FOND_AIDE_DEUIL,
+  enableNaissance: true,
+  naissanceDon: NAISSANCE_DON,
+  occasionTypes: DEFAULT_OCCASION_TYPES,
+  maxCotisationBeneficiaries: MAX_COTISATION_BENEFICIARIES,
+  enableEqualCotisationShare: true,
+  enableRepas: true,
+  enableFondDeCaisse: true,
+  defaultFondDeCaisse: 0,
+  defaultEpargne: 0,
+  memberPostes: [...MEMBER_POSTES],
+  loanMaxAmount: 0,
+  loanMaxOpenPerMember: 0,
+  enableMonthlyReminders: true,
+  reminderRunOnDay: 1,
+  bureauAccessCode: '1234',
+}
 
 export const MONTHS_FR = [
   'Janvier',
