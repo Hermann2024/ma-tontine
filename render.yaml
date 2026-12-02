@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ma-tontine
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+      - key: SAAS_OWNER_EMAIL
+        value: admin@amis-solidaires.local
+      - key: SAAS_OWNER_PASSWORD
+        value: AmisSolidaires2026!
+      - key: SAAS_OWNER_NAME
+        value: Administrateur
+      - key: CLOUD_BACKUP_ENABLED
+        value: "false"
